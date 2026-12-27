@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## v1.1 — 2026-12-27（星耀14Bar 定制 + VCN 并发修复 + 调频实测）
+
+### 新增 / 完成
+
+- **星耀14Bar（定制版 WujieBar 1.1.0）**
+  - 审计原版 WujieBar：S0i3/PhxS0ix 体检与睡眠菜单、运行时 60/120Hz 切换、`pmwatch` 对本机无效/危险，已删除；三档预设不再改刷新率。
+  - 显示名/文案/图标改为 **星耀14Bar**（四角星+闪电）；bundle 路径、可执行名与 Bundle ID 保持兼容。
+  - 健康检查精简为 6 项：Metal、VCN、零拷贝、GPU 内核稳定、刷新率（低于 100Hz 警告切回 120Hz）、Wi-Fi。
+  - VCN 体检增强：卡死提示“需重启恢复硬解”；MMHUB 改为 `fault status != 0 || bad != 0` 报错并同时展示；识别 `phxva-no-enc` 显示“仅硬解（硬编已禁用，防并发卡死）”。
+  - 源码、预编译 app、`build.sh`、说明放入 `Components/xingyao14bar/`；LaunchAgent 放入 `Components/LaunchAgents/com.wujie14.wujiebar.plist`；`Tools/install-gpu-stack.sh` 自动安装并备份旧版。
+
+- **VCN 硬解+硬编并发卡死定位与 decode-only 方案**
+  - 复现：Photos 导出 H.264（`VideoConversionService`）及 `AVAssetReader` 硬解 + `AVAssetWriter` 硬编并发转码 60 帧 → VCN 卡死（`stuck=1`、`UVD_POWER_STATUS 0x104`、`UVD_STATUS 0x46`、`H264 VCN encode err rc=-536870184`、MMHUB `fault status=0x00e43b5d`），只能重启恢复；单独硬解/硬编均正常。
+  - 默认 `ctl/vcn=decode`（`/Library/GPUBundles/phxva-no-enc`）：保留 4K AV1 10bit / H.264 硬解，硬编由 VideoToolbox 自动回退软件编码；重启后验证并发转码 60 帧成功、输出 921,730 字节、`stuck=0`、MMHUB `fault status=0x0`；4K AV1 硬解 300 帧 2.833s 仍走 VCN。
+  - 仓库版 `phxcppcd.sh`：`ctl/vcn` 缺失/为空时默认写入 `decode`；`repair-vcn`/`repair-all` 检测 `stuck>0` 时报告“需重启恢复（无法热复位）”不再误报 ok；`daemon-state` 的 `sleep=` 缺省改为 `off`。
+  - 新增 `Patches/vcn-decode-only/`：`vt_test.swift` / `vt_test`（decode/encode/transcode）、`verify-vcn.sh`（自动识别模式，full 模式跳过并发转码避免测卡死）、根因与用法说明。
+
+- **调频 / 零拷贝 / GFXOFF 逐项实测**（详见 `Docs/11-调频与零拷贝实测报告.md`）
+  - EPP：`auto` 电池→208；`epp 0/128/192/224/255` 16/16 CPU 回读一致；epp255 0.969s/6.61 Gops/s/15101mW vs epp0 0.691s/9.26 Gops/s/22226mW。
+  - Boost：16/16 位切换；单线程开 0.542–0.550s（0.73–0.74 Gops/s）vs 关 0.679–0.697s（0.58 Gops/s，约 +26%）；多线程 8.55 vs 9.2 Gops/s。
+  - GPU cap：silent 实测 800MHz/695.5 GFLOPS；auto/eco 1200MHz/1041.1 GFLOPS；max 2600MHz/1646.2 GFLOPS（均为电池供电，AC auto 未测）。
+  - 零拷贝：关 3s `zc_flips` 增量 0；开 +362（约 120.7fps）、13µs、faults=0。
+  - GFXOFF：开关与 SMU 握手有效（本轮 allows/wakes 各约 550 次）；120Hz 桌面常驻负载下 `debug.phx_pm_busy=99`，未观察到空闲 `state=1`，实际省电效果待息屏/低负载复测（不宣称已实测生效）。
+  - 新增 `Docs/12-星耀14Bar定制与VCN并发修复.md`；`Tools/verify-system.command` 新增【7】VCN/MMHUB/星耀14Bar 检查（本机 PASS=40 WARN=0 FAIL=0）。
+
+- **清理**
+  - 仓库 EFI 移除未启用且本机不支持的 `EFI/OC/Kexts/PhxS0ix.kext`（Kexts 数量 26→25），更新 `EFI/README-EFI.md`、`Docs/02`、`Docs/03`。
+  - `Docs/09`、`Docs/10`、`Docs/04`、`Components/README.md`、`NOTICE.md` 同步更新（VCN decode-only、60Hz 切换警告、星耀14Bar、回滚矩阵）。
+
+### 已知未完成 / 不启用
+
+- 外接 HDMI / USB-C DP：需要从本机 VFCT 提取 `vbios.bin`，未启用。
+- S0i3 睡眠：本机 DSDT 无 `EC0.ECS3`、无 S3，`PhxS0ix.kext` 未加载（仓库 EFI 已移除）；睡眠修复方案仍在调研，尚未实施。
+- GFXOFF 空闲断电：控制/握手已验证，但 120Hz 桌面持续合成下 GPU 忙，实际进入 `state=1` 的省电效果尚未在息屏/低负载下实测。
+- 已安装系统的 `/Users/Shared/gpu/phxcppcd.sh` 仍为旧版（root 所有）；仓库版已更新，需管理员权限重装后生效（当前系统通过已有 `ctl/vcn=decode` 已处于安全模式）。
+- 隔空投送端到端传输：驱动层/AWDL/BLE 已就绪，当时没有 iPhone/Mac 对端做最终实传验收。
+- 控制中心 Wi-Fi 面板不显示当前 SSID：请用系统设置或菜单栏 Wi-Fi 连接。
+
 ## v1.0 — 2026-12-27（首个整合发布）
 
 ### 新增 / 完成

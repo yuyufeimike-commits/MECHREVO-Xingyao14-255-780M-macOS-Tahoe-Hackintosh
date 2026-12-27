@@ -52,6 +52,24 @@ if [ -n "$U" ] && [ "$U" != "root" ] && [ -d "/Users/$U" ]; then
   echo "   已为用户 $U 安装 local.phx.allow-nn（PHX_NATIVE_ALLOW_NN=1，Preview PDF / QQ 条码需要）"
 fi
 
+echo "== 4b) 安装星耀14Bar（定制版 WujieBar）=="
+if [ -d "$R/Components/xingyao14bar/WujieBar.app" ] && [ -n "$U" ] && [ "$U" != "root" ] && [ -d "/Users/$U" ]; then
+  pkill -x WujieBar 2>/dev/null || true
+  if [ -d /Applications/WujieBar.app ]; then cp -Rp /Applications/WujieBar.app "$BK/WujieBar.app.old"; fi
+  rm -rf /Applications/WujieBar.app
+  ditto --norsrc --noextattr "$R/Components/xingyao14bar/WujieBar.app" /Applications/WujieBar.app
+  chown -R "$U":staff /Applications/WujieBar.app
+  codesign --verify --strict /Applications/WujieBar.app
+  mkdir -p "/Users/$U/Library/LaunchAgents"
+  cp -p "$R/Components/LaunchAgents/com.wujie14.wujiebar.plist" "/Users/$U/Library/LaunchAgents/"
+  chown "$U":staff "/Users/$U/Library/LaunchAgents/com.wujie14.wujiebar.plist"
+  chmod 644 "/Users/$U/Library/LaunchAgents/com.wujie14.wujiebar.plist"
+  launchctl asuser "$(id -u "$U")" /usr/bin/open -a /Applications/WujieBar.app 2>/dev/null || true
+  echo "   星耀14Bar 已安装到 /Applications/WujieBar.app 并设置登录自启"
+else
+  echo "   [WARN] 未找到 GUI 用户或 Components/xingyao14bar/WujieBar.app，跳过"
+fi
+
 echo "== 5) 安装 NVMTLDriver（PhxNativeMetal M9E）=="
 PHXGPU="/System/Library/CoreServices/CoreTypes.bundle/Contents/Library/PhxGPU"
 NATIVE_DIR="$PHXGPU/Native"

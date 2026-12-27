@@ -50,7 +50,7 @@
     - OpenCore 1.0.8（BSD-3-Clause）、Lilu 1.7.3、VirtualSMC 1.3.8、AppleALC 1.9.9、RestrictEvents 1.1.7、AMFIPass 1.4.1、BrightnessKeys 1.0.3、BlueToolFixup 2.7.2、VoodooPS2Controller 2.3.8。
     - 许可证：各项目上游（多为 MIT / BSD-3-Clause / GPL-2.0）。
 11. **其他 EFI 内 kext**
-    - `SMCBatteryManager 1.3.8`（ru.usrsse2，VirtualSMC 插件）、`ECEnabler 1.0.6`（1Revenger1）、`RealtekRTL8111 3.0.4`（insanelymac）、`AppleMCEReporterDisabler 1.2`（xlnc）、`SimpleHDA 1.0.0`（cn.laobamac）、`USBPorts 1.0`（Disabled）、`PhxGpioProbe` / `PhxXhciKick` / `PhxCPPC 1.0.3` / `PhxBringup` / `PhxS0ix`（未启用）等，遵循各自上游许可证。
+    - `SMCBatteryManager 1.3.8`（ru.usrsse2，VirtualSMC 插件）、`ECEnabler 1.0.6`（1Revenger1）、`RealtekRTL8111 3.0.4`（insanelymac）、`AppleMCEReporterDisabler 1.2`（xlnc）、`SimpleHDA 1.0.0`（cn.laobamac）、`USBPorts 1.0`（Disabled）、`PhxGpioProbe` / `PhxXhciKick` / `PhxCPPC 1.0.3` / `PhxBringup` 等，遵循各自上游许可证。`PhxS0ix` 未启用且已从仓库 EFI 移除。
     - `VoodooI2C 2.9.1`、`VoodooI2CHID`、`VoodooGPIO 1.1`、`VoodooInput 1.1.7`：触控板；遵循上游许可证（GPL-2.0 等）。
 
 ## 4. 本仓库新增内容
@@ -58,6 +58,9 @@
 - **120Hz 原生刷新率方案**（`Patches/120hz/`、`Docs/04-120Hz原生刷新率.md`）：在 `PhxAMDFB::start()` 内、`measureRefresh()` 之前将 OTG0 `V_TOTAL` 3840→1920（DCN 3.1.4 `0x34c0+0x1b2f`），不改像素时钟/DP 链路/M-N；配套验证工具 `otgrate`、`strobe` 等。
 - **亮度调节修复**（`Patches/brightness/`、`Docs/05-亮度调节.md`）：AMD AUX DPCD `0x320..0x323` 毫尼特背光 + `brightness-probe` / `linear-brightness-probe`。
 - **25G83 本地适配**（`Patches/wifi-airdrop/`）：ForbiddenItlwm / BTLEAdvFixup 的 25G83 补丁文件与验证记录。
+- **星耀14Bar 定制**（`Components/xingyao14bar/`、`Docs/12-星耀14Bar定制与VCN并发修复.md`）：基于上游 `WujieBar`（MIT / GPL-2.0）修改，删除对本机无效的 S0i3 睡眠菜单/运行时 60Hz 切换/pmwatch，增强 VCN 体检（卡死、MMHUB fault/bad、仅硬解）并改为星耀14 品牌；仍按上游 MIT / GPL-2.0 分发。
+- **VCN 并发卡死定位与 decode-only 方案**（`Patches/vcn-decode-only/`、`Docs/11`、`Docs/12`）：记录硬解+硬编并发卡死证据，默认 `ctl/vcn=decode`（`phxva-no-enc`）规避；附带 `vt_test` 与 `verify-vcn.sh` 验证工具。
+- **调频 / 零拷贝实测报告**（`Docs/11-调频与零拷贝实测报告.md`）：EPP、Boost、GPU cap、零拷贝、GFXOFF、VCN 逐项实测记录。
 - **整理、脱敏、文档、验证与安装脚本**（`Tools/`、`Docs/`、`README.md`、`DISCLAIMER.md`）。
 
 ## 5. 特别声明

@@ -21,9 +21,10 @@
 - `OC/OpenCore.efi`（OpenCore 1.0.8）
 - `OC/ACPI/`：`SSDT-EC-USBX-LAPTOP.aml`、`SSDT-PLUG-ALT.aml`、`SSDT-PHXBKL.aml`、`SSDT-ALIB.aml`（启用）；`SSDT-ENTP/BAT/TPD0`（禁用，保留 `.aml/.dsl`）
 - `OC/Drivers/`：`apfs_aligned.efi`、`HfsPlus.efi`、`OpenRuntime.efi`、`OpenCanopy.efi`、`ResetNvramEntry.efi`
-- `OC/Kexts/`：26 个 kext（启用项见 [Docs/02-EFI与OpenCore说明.md](../Docs/02-EFI与OpenCore说明.md)）
+- `OC/Kexts/`：25 个 kext（启用项见 [Docs/02-EFI与OpenCore说明.md](../Docs/02-EFI与OpenCore说明.md)）
   - 关键新增：`ForbiddenItlwm.kext`（25G83 本地补丁）、`BTLEAdvFixup.kext`、`BrightnessKeys.kext`、`PhxCPPC.kext`、`PhxGpioProbe.kext`、`PhxXhciKick.kext`
-  - 禁用但保留：`itlwm.kext`、`IntelBTPatcher.kext`、`USBPorts.kext`、`PhxS0ix.kext`（未在 Kernel Add）
+  - 禁用但保留：`itlwm.kext`、`IntelBTPatcher.kext`、`USBPorts.kext`
+  - v1.1 已移除未启用且本机不支持的 `PhxS0ix.kext`（原文件未在 Kernel Add）
 - `OC/Resources/`：Aurora/Moden26 主题（41 个 `.icns`）、Font、Audio、Label
 - `OC/Tools/OpenShell.efi`
 

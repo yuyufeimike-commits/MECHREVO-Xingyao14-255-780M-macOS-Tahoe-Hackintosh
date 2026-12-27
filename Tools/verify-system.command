@@ -99,6 +99,50 @@ else
 fi
 echo "  PHX_NATIVE_ALLOW_NN=${PHX_NATIVE_ALLOW_NN:-$(launchctl getenv PHX_NATIVE_ALLOW_NN 2>/dev/null)}（1=允许 MPS/Espresso 神经网络，Preview PDF/QQ 条码需要）"
 echo
+echo "【7】视频硬解 (VCN) 与 星耀14Bar"
+if sysctl -n debug.phxvcn >/dev/null 2>&1; then
+  VCN_STAT="$(sysctl -n debug.phxvcn_stat 2>/dev/null || true)"
+  VCN_STUCK="$(printf '%s\n' "$VCN_STAT" | sed -n 's/.*stuck \([0-9][0-9]*\).*/\1/p' | head -1)"
+  VCN_STUCK="${VCN_STUCK:-0}"
+  VCN_MODE="full"
+  [ -e /Library/GPUBundles/phxva-off ] && VCN_MODE="off"
+  [ -e /Library/GPUBundles/phxva-no-enc ] && VCN_MODE="decode"
+  echo "  debug.phxvcn=$(sysctl -n debug.phxvcn 2>/dev/null)  stuck=${VCN_STUCK}  mode=${VCN_MODE}"
+  if [ "$VCN_STUCK" != "0" ]; then
+    bad "VCN 内核卡死（stuck=${VCN_STUCK}），需重启恢复硬解"
+  elif [ "$VCN_MODE" = "off" ]; then
+    warn "VCN 已暂停（ctl/vcn=off，当前软解）"
+  elif [ "$VCN_MODE" = "decode" ]; then
+    ok "VCN 仅硬解模式（硬编已禁用，防并发卡死；4K AV1/H.264 硬解正常）"
+  else
+    warn "VCN 全模式（硬解+硬编同时开；并发硬解+硬编可能卡死，推荐 echo decode > /Users/Shared/gpu/ctl/vcn）"
+  fi
+else
+  bad "VCN 内核未加载（debug.phxvcn 缺失）"
+fi
+MMVM="$(sysctl -n debug.phxmmvm_stat 2>/dev/null || true)"
+if [ -n "$MMVM" ]; then
+  MM_BAD="$(printf '%s\n' "$MMVM" | sed -n 's/.*bad \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)"
+  MM_FLT="$(printf '%s\n' "$MMVM" | sed -n 's/.*fault status \(0x[0-9a-fA-F]*\).*/\1/p' | head -1)"
+  MM_BAD_NZ="$(printf '%s' "${MM_BAD:-0x0}" | sed 's/^0[xX]//; s/^0*//')"
+  MM_FLT_NZ="$(printf '%s' "${MM_FLT:-0x0}" | sed 's/^0[xX]//; s/^0*//')"
+  if [ -z "$MM_BAD_NZ" ] && [ -z "$MM_FLT_NZ" ]; then
+    ok "MMHUB 页表健康（bad=${MM_BAD:-0x0}, fault status=${MM_FLT:-0x0}）"
+  else
+    bad "MMHUB 异常（bad=${MM_BAD:-?}, fault status=${MM_FLT:-?}）"
+  fi
+fi
+if pgrep -x WujieBar >/dev/null 2>&1; then
+  APP_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' /Applications/WujieBar.app/Contents/Info.plist 2>/dev/null || true)"
+  if [ "$APP_NAME" = "星耀14Bar" ]; then
+    ok "星耀14Bar 正在运行（定制版 WujieBar，无 S0i3/60Hz 无效菜单）"
+  else
+    warn "WujieBar 正在运行但显示名不是 星耀14Bar（可能是原版；建议重装 Components/xingyao14bar）"
+  fi
+else
+  warn "星耀14Bar 未运行（可 open -a /Applications/WujieBar.app）"
+fi
+echo
 echo "=================================================="
 echo " 结果: PASS=$PASS  WARN=$WARN  FAIL=$FAIL"
 echo "=================================================="

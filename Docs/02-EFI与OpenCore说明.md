@@ -72,7 +72,7 @@
 | 28 | ForbiddenItlwm.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
 | 29 | BrightnessKeys.kext | ✅ | F1/F2 亮度键 |
 
-> `PhxS0ix.kext` 文件在 `Kexts/` 中但未加入 Kernel Add（本机不支持）。
+> `PhxS0ix.kext` 未加入 Kernel Add（本机不支持），v1.1 起已从仓库 `Kexts/` 中移除（避免误启用）。
 
 ### ACPI → Add
 
@@ -113,6 +113,6 @@
 ## 5. 已知 EFI 注意点
 
 - 本 EFI 的 `itlwm.kext` 处于禁用状态但文件保留（15 MB）；如不使用回退方案可自行删除以减小体积（同时可删掉 config 中对应 Kernel Add 项）。
-- `OC/Kexts/IntelBTPatcher.kext`、`USBPorts.kext`、`PhxS0ix.kext` 均为保留但未启用。
+- `OC/Kexts/IntelBTPatcher.kext`、`USBPorts.kext` 均为保留但未启用；`PhxS0ix.kext` 本机不支持，已从仓库 EFI 移除。
 - 首次启动后等待 90–120 秒再重启/睡眠，避免触发 `phxboot.sh` 的“上次未完成”熔断。
 - 升级 macOS 前务必备份本 EFI 与 `PhxAccel.kext`；系统升级可能导致 25G83 的 ForbiddenItlwm 补丁与 Phx 驱动失效。

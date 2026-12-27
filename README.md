@@ -2,7 +2,7 @@
 
 > 机型：**机械革命 星耀14 255 版本**（MECHREVO 星耀14，AMD Ryzen 7 H 255 + Radeon 780M）
 > 系统：macOS Tahoe **26.6.2（25G83）** x86_64 · OpenCore **1.0.8（REL-108）** · SMBIOS `MacBookPro16,1`
-> 状态：**已在本机实测可用**（内屏原生 **2880×1800 @ 120Hz**、HiDPI 1440×900、原生亮度调节、Wi-Fi + 隔空投送 AWDL/BLE、蓝牙、音频、触控板、电池、原生 Metal 3、VCN 4.0.2 + AV1）
+> 状态：**已在本机实测可用**（内屏原生 **2880×1800 @ 120Hz**、HiDPI 1440×900、原生亮度调节、Wi-Fi + 隔空投送 AWDL/BLE、蓝牙、音频、触控板、电池、原生 Metal 3、VCN 4.0.2 + AV1 硬解、星耀14Bar 定制菜单栏）
 
 > ⚠️ **先读 [DISCLAIMER.md](DISCLAIMER.md)（免责声明）**。
 > ⚠️ **本仓库的 `EFI/OC/config.plist` 已脱敏**：`SystemSerialNumber` / `MLB` / `SystemUUID` / `ROM` 全部是占位符，直接使用前必须生成自己的 MacBookPro16,1 三码并回填，否则 Apple 服务不可用或异常。本仓库不包含任何人的真实序列号、Apple ID、Wi-Fi 密码、蓝牙地址或日志。
@@ -52,11 +52,12 @@ keepsyms=1 revpatch=sbvmm ipc_control_port_options=0 -amfipassbeta amfi=0x80 amf
 | **隔空投送（AirDrop / AWDL / BLE）** | ✅ 驱动层已通 / ⚠️ 端到端需对端设备 | `ItlwmAWDLBuildCheck=verified`、`ITLAWDLSchedStatus=on`、`awdl0`+`llw0` UP、`BTLEAdvVerifyLookupMatch=1`；说明见 [Docs/06-Wi-Fi与隔空投送.md](Docs/06-Wi-Fi与隔空投送.md)（本机当时只有安卓手机，未做 iPhone 实传验收；如你手头有 iPhone/Mac 请按文档验证） |
 | **蓝牙** | ✅ 已实测 | `IntelBluetoothFirmware 2.5.3` + `BlueToolFixup 2.7.2`；AirPods“一连就断”实为旧配对密钥不匹配（STATUS 705），忽略设备后重配对即恢复（`Patches/bluetooth/蓝牙-重配对.command`） |
 | **原生 Metal 3（零 Vulkan）** | ✅ 已实测 | `PhxNativeMetal` / `NVMTLDriver` **M9E**（sha256 `35dae228…031a`，修复 CoreImage 反射，Preview 图片正常）；WindowServer 全接管；详见 [Docs/03-显卡与无界补丁优化.md](Docs/03-显卡与无界补丁优化.md) |
-| **VCN 4.0.2 硬编硬解 + AV1** | ✅ 已实测（上游包） | 固件 + `PhxVADriver` / `AMDRadeonVADriver2` / `PhxAV1VideoDecoder` + `phx_av1`；selftest 全过（脚本见 `Patches/wujie-optimizations/`） |
+| **VCN 4.0.2 硬解 + AV1（默认仅硬解）** | ✅ 已实测 | 固件 + `PhxVADriver` / `AMDRadeonVADriver2` / `PhxAV1VideoDecoder` + `phx_av1`；4K AV1 10bit 硬解正常（300 帧 2.833s）。**硬解+硬编并发会卡死 VCN**（Photos 导出 H.264 已复现，需重启恢复）；默认 `ctl/vcn=decode`（`/Library/GPUBundles/phxva-no-enc`），硬编自动回退软件编码，并发转码 60 帧实测成功、`stuck=0`。需要硬编可切 `full` 但避免并发。详见 [Docs/11](Docs/11-调频与零拷贝实测报告.md)、[Docs/12](Docs/12-星耀14Bar定制与VCN并发修复.md) |
+| **星耀14Bar 菜单栏（定制 WujieBar）** | ✅ 已实测 | 显示名 **星耀14Bar**（1.1.0）；删除对本机无效/危险的 S0i3 睡眠菜单、运行时 60Hz 切换、pmwatch；健康检查 6 项（Metal/VCN/零拷贝/GPU 稳定/刷新率/Wi-Fi）；VCN 卡死/MMHUB fault+bad/仅硬解提示；通过 `ctl/` 免密切换 EPP/Boost/GPU/GFXOFF/零拷贝/VCN。见 [Components/xingyao14bar](Components/xingyao14bar/README.md) |
 | **音频** | ✅ 已实测 | AppleALC 1.9.9（layout-id 21）+ SimpleHDA 1.0.0 |
 | **触控板 / 键盘 / 电池 / 有线网卡** | ✅ 已实测 | VoodooI2C 2.9.1 / I2CHID / GPIO 1.1 / Input 1.1.7；VoodooPS2 2.3.8；SMCBatteryManager 1.3.8 + ECEnabler 1.0.6；RealtekRTL8111 3.0.4 |
 | **外接显示（HDMI / USB-C DP）** | ⚠️ 未在本机完成 | 上游 PhxAccel 支持 4 头，但本机脚本需要 `vbios.bin`（需从本机 VFCT 提取），未启用 |
-| **S0i3 睡眠** | ❌ 不启用 | 本机 DSDT 无 `EC0.ECS3` / 无 S3；`PhxS0ix.kext` 未加载（文件留在 EFI 中但未在 config 启用） |
+| **S0i3 睡眠** | ❌ 不启用（调研中） | 本机 DSDT 无 `EC0.ECS3` / 无 S3；`PhxS0ix.kext` 未加载，且已从仓库 EFI 的 `Kexts/` 移除；星耀14Bar 已删除无效的 S0i3 菜单 |
 | **Apple ID / App Store** | ⚠️ 风险自担 | 黑苹果登录 Apple ID 存在风控/封号风险；建议只用 App Store、不要开 iMessage/FaceTime/Find My/Apple Pay；详见免责声明 |
 
 ---
@@ -81,21 +82,23 @@ MECHREVO-Xingyao14-255-Hackintosh/
 │   ├── NVMTLDriver.bundle/       ← PhxNativeMetal M9E（17.7 MB）
 │   ├── gpu-boot/                 ← phxboot.sh / kinst.sh / full.sh / phxcppcd.sh / phxctl 工具
 │   ├── LaunchDaemons/            ← local.phxboot.plist / local.phxcppcd.plist
-│   ├── LaunchAgents/             ← local.phx.allow-nn.plist（可选，PHX_NATIVE_ALLOW_NN=1）
+│   ├── LaunchAgents/             ← local.phx.allow-nn.plist（PHX_NATIVE_ALLOW_NN=1）、com.wujie14.wujiebar.plist（星耀14Bar 登录自启）
+│   ├── xingyao14bar/             ← 定制版星耀14Bar：WujieBar.swift 源码、WujieBar.app、build.sh、说明
 │   └── firmware/                 ← linux-firmware 的 780M/VCN/DMCUB 微码（AMD 许可）
 ├── Patches/
 │   ├── 120hz/                    ← 120Hz 源码快照、上游 diff、验证工具（含 otgrate/strobe/laprobe）
 │   ├── brightness/               ← 亮度 v5 源码快照、dpcddump、验证/回滚脚本
 │   ├── wifi-airdrop/             ← 25G83 本地补丁文件、check-my-mac 输出、verify-after-reboot.sh
 │   ├── bluetooth/                ← 蓝牙重配对工具
+│   ├── vcn-decode-only/          ← VCN 并发卡死说明、vt_test 工具、verify-vcn.sh
 │   ├── wujie-optimizations/      ← 无界补丁优化一键脚本（10–95）+ 适配后的上游脚本
 │   └── phxaccel-build/           ← 重建 PhxAccel 所需源码/许可证（配合 nullarc + MacKernelSDK）
 ├── Tools/
-│   ├── verify-system.command     ← 一键验证（无需密码，约 8 秒）
+│   ├── verify-system.command     ← 一键验证（无需密码，约 8 秒，含 VCN/MMHUB/星耀14Bar 检查）
 │   ├── verify-120hz-deep.command ← 120Hz 深度验证（硬件 OTG0 帧计数 + 翻页节奏 + 频闪方法）
 │   ├── install-efi.sh            ← 把 EFI 写入 ESP（先备份）
-│   └── install-gpu-stack.sh      ← 安装 PhxAccel + 启动脚本 + NVMTLDriver + AuxKC
-├── Docs/                         ← 每个子系统的原理、验证、回滚文档（01–10）
+│   └── install-gpu-stack.sh      ← 安装 PhxAccel + 启动脚本 + 星耀14Bar + NVMTLDriver + AuxKC
+├── Docs/                         ← 每个子系统的原理、验证、回滚文档（01–12）
 ├── LICENSES/                     ← 各许可证全文
 └── scripts/macos/                ← switch_metal_driver.sh 等上游适配脚本
 ```
@@ -116,7 +119,8 @@ MECHREVO-Xingyao14-255-Hackintosh/
    - 或直接运行：`sudo bash Tools/install-efi.sh /dev/disk0s5`（脚本会拒绝占位符配置并先备份原 EFI）。
 2. **安装系统层 GPU 栈**（需已进入 macOS）
    - `sudo bash Tools/install-gpu-stack.sh`
-   - 它会：备份并安装 `Components/PhxAccel.kext` → `/Library/Extensions/`；把 `phxboot.sh` 等放入 `/Users/Shared/gpu/`；安装 LaunchDaemons；把 `NVMTLDriver` M9E 放到 `PhxGPU/Native/` 并重链 `/Library/GPUBundles/NVMTLDriver.bundle`；运行 `kinst.sh` 重建 AuxKC；写 `nvram phxfb-boot=1`。
+   - 它会：备份并安装 `Components/PhxAccel.kext` → `/Library/Extensions/`；把 `phxboot.sh` 等放入 `/Users/Shared/gpu/`；安装 LaunchDaemons；安装 `星耀14Bar` 到 `/Applications/WujieBar.app` 与登录自启；把 `NVMTLDriver` M9E 放到 `PhxGPU/Native/` 并重链 `/Library/GPUBundles/NVMTLDriver.bundle`；运行 `kinst.sh` 重建 AuxKC；写 `nvram phxfb-boot=1`。
+   - 新版 `phxcppcd.sh` 在 `ctl/vcn` 缺失时默认写入 `decode`（仅硬解，规避并发卡死）；如已有 `ctl/vcn` 文件则保持你的设置。
 3. **重启**
    - 首次启动后**等待 90–120 秒**（`/var/db/phxboot.pending` 消失）再重启/睡眠；这是 `phxboot.sh` 的安全保护期。
    - 如果黑屏/掉驱动：`phxboot.sh` 有熔断与自愈（见 [Docs/10-验证与回滚.md](Docs/10-验证与回滚.md)）。
@@ -156,6 +160,18 @@ Wi-Fi:     ForbiddenItlwm 0.8.0 / BuildCheck=verified / awdl0 & llw0 UP
 
 > 说明：之前另一轮 120Hz 尝试（运行时/开机钩子切 V_TOTAL）在最小化窗口时出现过整机冻结；根因是切换发生在 `PhxAMDFB::start()` 之后，驱动仍按 60Hz 上报模式导致软硬节拍错位。本仓库版本把切换放进 `start()` 内、`measureRefresh()` 之前，开机即 120Hz 上报，实测翻页节奏与面板扫描一致。复盘见 [Docs/04-120Hz原生刷新率.md](Docs/04-120Hz原生刷新率.md)。
 
+调频 / 零拷贝 / VCN 实测（2026-12-27，电池，详见 [Docs/11](Docs/11-调频与零拷贝实测报告.md)）：
+
+```text
+CPU EPP:  epp 255 → 0.969s / 6.61 Gops/s / 峰值 APU 15101mW；epp 0 → 0.691s / 9.26 Gops/s / 22226mW
+CPU Boost: 单线程开 0.542–0.550s（0.73–0.74 Gops/s）vs 关 0.679–0.697s（0.58 Gops/s，约 +26%）
+GPU cap:  silent 800MHz / 695.5 GFLOPS；auto & eco 1200MHz / 1041.1 GFLOPS；max 2600MHz / 1646.2 GFLOPS
+零拷贝:   关 → 3s 内 zc_flips 增量 0；开 → +362（约 120.7fps）、平均 13µs、faults=0
+VCN:      decode 模式 4K AV1 10bit 硬解 300 帧 2.833s；并发转码 60 帧成功（硬解走 VCN + 编码软件回退）、stuck=0
+          full 模式同一并发转码 → 立刻 stuck=1、MMHUB fault status=0x00e43b5d、输出 0 字节（已复现）
+GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz 桌面常驻负载下 busy=99%，未观察到空闲 state=1
+```
+
 ---
 
 ## 6. 回滚速查
@@ -169,6 +185,11 @@ Wi-Fi:     ForbiddenItlwm 0.8.0 / BuildCheck=verified / awdl0 & llw0 UP
 | 回退 NVMTLDriver 到 RADV | `sudo bash scripts/macos/switch_metal_driver.sh --radv` |
 | 关闭 PHX_NATIVE_ALLOW_NN | `launchctl unsetenv PHX_NATIVE_ALLOW_NN` 并删除 `~/Library/LaunchAgents/local.phx.allow-nn.plist` |
 | 关闭 Wi-Fi/AWDL（回 itlwm+HeliPort） | 用 ESP 备份的 `config.plist.bak-itlwm-*` 恢复，启用 itlwm、禁用 ForbiddenItlwm/BTLEAdvFixup 并去掉 `-btleadv` |
+| VCN 恢复硬编（注意并发风险） | `echo full > /Users/Shared/gpu/ctl/vcn`（删除 `phxva-no-enc`；避免同时硬解+硬编） |
+| VCN 回到仅硬解（推荐） | `echo decode > /Users/Shared/gpu/ctl/vcn`（生成 `phxva-no-enc`，约 2 秒生效） |
+| VCN 暂停（纯软解） | `echo off > /Users/Shared/gpu/ctl/vcn`（生成 `phxva-off`） |
+| 回退原版 WujieBar | 恢复 `/Applications/.WujieBar.app.orig`（或备份 `WujieBar.app.old`）到 `/Applications/WujieBar.app`；不推荐（原版含无效 S0i3/60Hz 菜单） |
+| 关闭 GFXOFF / 零拷贝 | `echo 0 > /Users/Shared/gpu/ctl/gfxoff` / `echo 0 > /Users/Shared/gpu/ctl/zerocopy` |
 
 更完整的回滚与验证见 [Docs/10-验证与回滚.md](Docs/10-验证与回滚.md)。
 
@@ -206,7 +227,7 @@ Wi-Fi:     ForbiddenItlwm 0.8.0 / BuildCheck=verified / awdl0 & llw0 UP
 cd MECHREVO-Xingyao14-255-Hackintosh
 git init
 git add .
-git commit -m "feat: MECHREVO Xingyao14 255 (R7 H 255 / 780M) macOS Tahoe 26.6.2 hackintosh package"
+git commit -m "feat: MECHREVO Xingyao14 255 (R7 H 255 / 780M) macOS Tahoe 26.6.2 hackintosh package v1.1"
 git branch -M main
 git remote add origin git@github.com:<你的账号>/<仓库名>.git
 git push -u origin main

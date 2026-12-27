@@ -10,6 +10,7 @@
 #   ctl/vcn        : "full" (HW decode+encode) | "decode" (HW decode only, phxva-no-enc) | "off" (disable PhxVADriver, phxva-off)
 #   ctl/rsmu-auto  : "1"/"auto" (default: sync AC 54W/0x11 <-> Battery 28W/0x12 on hotplug/wake) | "ac" | "dc" | "0" (off)
 # Backwards compatible with /Users/Shared/gpu/cppc-mode, cppc-off, zerocopy-off, and surf-async-on.
+# 星耀14 255 适配：ctl/vcn 缺省为 decode（仅硬解，避免硬解+硬编并发卡死 VCN）；本机无 PhxS0ix，sleep 状态显示 off。
 set -u
 
 G="/Users/Shared/gpu"
@@ -279,6 +280,12 @@ while :; do
   if [[ -r "${CTL}/vcn" ]]; then
     read -r vcn_req < "${CTL}/vcn" || true
   fi
+  # 默认仅硬解（decode）：保留硬解，硬编由 VideoToolbox 回退软件编码，规避并发卡死；显式 full/off 仍生效
+  if [[ -z "$vcn_req" ]]; then
+    vcn_req="decode"
+    write_atomic "${CTL}/vcn" "$vcn_req" 644
+    chown "${CTL_OWNER}:staff" "${CTL}/vcn" 2>/dev/null || true
+  fi
   if [[ -n "$vcn_req" && "$vcn_req" != "$last_vcn" ]]; then
     case "$vcn_req" in
       full)
@@ -485,9 +492,12 @@ while :; do
     rm -f "${CTL}/repair" 2>/dev/null || true
     case "$repair_cmd" in
       repair-all)
+        # 0) VCN 卡死（stuck>0）无法热复位：只报告，避免误报 ok
+        vcn_stuck_now="$(sysctl -n debug.phxvcn_stat 2>/dev/null | sed -n 's/.*stuck \([0-9][0-9]*\).*/\1/p' | head -1)"
+        vcn_stuck_now="${vcn_stuck_now:-0}"
         # 1) Restore VCN 4.0.2 if offline and not intentionally paused
         cur_vcn_now="$(sysctl -n debug.phxvcn 2>/dev/null || echo 0)"
-        if [[ "$cur_vcn_now" != "1" && ! -e "${G}/vcnup/off" && -x "${G}/vcnup/vcn_up.sh" ]]; then
+        if [[ "$vcn_stuck_now" == "0" && "$cur_vcn_now" != "1" && ! -e "${G}/vcnup/off" && -x "${G}/vcnup/vcn_up.sh" ]]; then
           sysctl -w debug.phx_pm_gfxoff=0 >/dev/null 2>&1 || true
           "${G}/vcnup/vcn_up.sh" --run >/dev/null 2>&1 || true
           [[ ! -e "${G}/gfxoff-off" ]] && sysctl -w debug.phx_pm_gfxoff=1 >/dev/null 2>&1 || true
@@ -514,23 +524,33 @@ while :; do
             break
           fi
         done
-        write_atomic "${CTL}/repair-status" "ok $(date '+%H:%M:%S') repair-all" 644
+        if [[ "$vcn_stuck_now" != "0" ]]; then
+          write_atomic "${CTL}/repair-status" "warn $(date '+%H:%M:%S') VCN 已卡死（stuck=${vcn_stuck_now}），需重启恢复" 644
+        else
+          write_atomic "${CTL}/repair-status" "ok $(date '+%H:%M:%S') repair-all" 644
+        fi
         ;;
       repair-vcn)
-        cur_vcn_now="$(sysctl -n debug.phxvcn 2>/dev/null || echo 0)"
-        if [[ "$cur_vcn_now" != "1" && ! -e "${G}/vcnup/off" && -x "${G}/vcnup/vcn_up.sh" ]]; then
-          sysctl -w debug.phx_pm_gfxoff=0 >/dev/null 2>&1 || true
-          "${G}/vcnup/vcn_up.sh" --run >/dev/null 2>&1 || true
-          [[ ! -e "${G}/gfxoff-off" ]] && sysctl -w debug.phx_pm_gfxoff=1 >/dev/null 2>&1 || true
-        fi
-        if [[ ! -e /Library/GPUBundles/phxva-off ]]; then
-          sysctl -w debug.phx_hevc_boardid=1 >/dev/null 2>&1 || true
-          if [[ "$av1_boot_off" -eq 0 && ! -e "${G}/av1-hw-off" && ! -e /Library/GPUBundles/phxav1-off ]]; then
-            sysctl -w debug.phx_av1_cap=1 >/dev/null 2>&1 || true
+        vcn_stuck_now="$(sysctl -n debug.phxvcn_stat 2>/dev/null | sed -n 's/.*stuck \([0-9][0-9]*\).*/\1/p' | head -1)"
+        vcn_stuck_now="${vcn_stuck_now:-0}"
+        if [[ "$vcn_stuck_now" != "0" ]]; then
+          write_atomic "${CTL}/repair-status" "warn $(date '+%H:%M:%S') VCN 已卡死（stuck=${vcn_stuck_now}），需重启恢复（无法热复位）" 644
+        else
+          cur_vcn_now="$(sysctl -n debug.phxvcn 2>/dev/null || echo 0)"
+          if [[ "$cur_vcn_now" != "1" && ! -e "${G}/vcnup/off" && -x "${G}/vcnup/vcn_up.sh" ]]; then
+            sysctl -w debug.phx_pm_gfxoff=0 >/dev/null 2>&1 || true
+            "${G}/vcnup/vcn_up.sh" --run >/dev/null 2>&1 || true
+            [[ ! -e "${G}/gfxoff-off" ]] && sysctl -w debug.phx_pm_gfxoff=1 >/dev/null 2>&1 || true
           fi
+          if [[ ! -e /Library/GPUBundles/phxva-off ]]; then
+            sysctl -w debug.phx_hevc_boardid=1 >/dev/null 2>&1 || true
+            if [[ "$av1_boot_off" -eq 0 && ! -e "${G}/av1-hw-off" && ! -e /Library/GPUBundles/phxav1-off ]]; then
+              sysctl -w debug.phx_av1_cap=1 >/dev/null 2>&1 || true
+            fi
+          fi
+          killall com.apple.WebKit.GPU VTDecoderXPCService VTEncoderXPCService 2>/dev/null || true
+          write_atomic "${CTL}/repair-status" "ok $(date '+%H:%M:%S') repair-vcn" 644
         fi
-        killall com.apple.WebKit.GPU VTDecoderXPCService VTEncoderXPCService 2>/dev/null || true
-        write_atomic "${CTL}/repair-status" "ok $(date '+%H:%M:%S') repair-vcn" 644
         ;;
       repair-icons)
         rm -rf /Library/Caches/com.apple.iconservices.store 2>/dev/null || true
@@ -552,7 +572,7 @@ while :; do
     cur_gfxoff="$(sysctl -n debug.phx_pm_gfxoff 2>/dev/null || echo 0)"
     cur_zc="$(sysctl -n debug.phxfb_zerocopy 2>/dev/null || echo 0)"
     cur_vcn="$(sysctl -n debug.phxvcn 2>/dev/null || echo 0)"
-    write_atomic "$STATE_FILE" "cppc=${mode}:${epp}:${src} boost=${cur_boost} gfxoff=${cur_gfxoff} gpu=${last_gpucap:-auto} zc=${cur_zc} vcn=${cur_vcn} sleep=${last_sleep_mode:-s0i3}"
+    write_atomic "$STATE_FILE" "cppc=${mode}:${epp}:${src} boost=${cur_boost} gfxoff=${cur_gfxoff} gpu=${last_gpucap:-auto} zc=${cur_zc} vcn=${cur_vcn} sleep=${last_sleep_mode:-off}"
   fi
 
   tick=$((tick + 1))
