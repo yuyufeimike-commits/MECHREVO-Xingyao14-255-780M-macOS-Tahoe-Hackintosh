@@ -1,0 +1,41 @@
+ForbiddenItlwm build check v4
+macOS 26.6.2 (25G83), kernel root:xnu-12377.161.14~5/RELEASE_X86_64, family tahoe
+
+[IO80211Family]
+  sha256 of __TEXT 2bc0a87fcf5396c0
+  peer manager chain: +0x120 -> +0x28  OK
+  AWDL counters: RX +0x79c, TX +0x7b0  OK
+  MI request layout: OK
+  UMI request layout: OK (shape A)
+  RSSI threshold request: OK
+  IO80211AWDLProtocol vtable: 568 slots  OK
+
+[IO80211 tables]
+  IO80211AWDLProtocol       568 slots, names 17c3e86dd0bc495c
+  IO80211Controller         463 slots, names a8f9dea7da510afc
+  IO80211InfraProtocol      668 slots, names 516aeb0d4889028a
+  IO80211InfraInterface     469 slots, names edc670c56213bade
+  IO80211SkywalkInterface   461 slots, names a62bfcbb3406fb4f
+  IO80211VirtualInterface   505 slots, names f4e364f81e466248
+  imports of the tahoe kext: 1121 of 1121 present
+
+[bluetoothd]
+  sha256 (x86_64) fced4c0e950dc8c2
+  advertising         OK (advertisingFind at 0x40c58d)
+  scanning            OK (scanningFind at 0x40c2e3)
+  randomAddress       OK (randomAddressFind2583 at 0x510cce)
+  extendedConnection  OK (extendedConnectionFind2583 at 0x5108fc)
+  dupFilter           OK (dupFilterFind at 0x7501f0)
+  advertisingSets     OK (advertisingSetsFind at 0x357930)
+  Instant Hotspot (opt-in flags):
+    localKeys         OK (localKeysFind at 0x334d22)
+    irkAdd            NO PATTERN
+    irkRemove         NO PATTERN
+    irkClear          NO PATTERN
+    irkVsc            OK (irkVscFind2671 at 0x378600)
+      0x1e593b 488b053e3094004885c07413, 0x1e59bd 488b05c42f94004885c07417, 0x1e5a3e 488b054b2f94004885c0740c
+      functions: Add 0x1a824a, Remove 0x1a84a3, Clear 0x1a865a
+  Apple signature: not valid while BlueToolFixup patches it in memory (expected: the file on disk is unchanged)
+
+RESULT: everything ForbiddenItlwm and BTLEAdvFixup rely on matches this build.
+Instant Hotspot needs new patterns here (AirDrop doesn't use them): irkAdd, irkRemove, irkClear.

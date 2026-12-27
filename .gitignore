@@ -1,0 +1,8 @@
+.DS_Store
+._*
+*.log
+!Patches/wifi-airdrop/build-forbidden.log
+*.bak
+*.bak-*
+__pycache__/
+*.swp

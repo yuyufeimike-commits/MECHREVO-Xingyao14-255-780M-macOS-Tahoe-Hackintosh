@@ -1,0 +1,17 @@
+--- warnings in ForbiddenItlwm/AirportItlwmV2.cpp
+~/ForbiddenItlwm/ForbiddenItlwm/AirportItlwmV2.cpp:5231:93: warning: cast to 'void *' from smaller integer type 'u_int16_t' (aka 'unsigned short') [-Wint-to-void-pointer-cast]
+ 5231 |             getCommandGate()->runAction(setLinkStateGated, (void *)kIO80211NetworkLinkDown, (void *)fHalService->get80211Controller()->ic_deauth_reason);
+      |                                                                                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~/ForbiddenItlwm/ForbiddenItlwm/AirportItlwmV2.cpp:6070:43: warning: cast from 'void (*)(thread_call_param_t, thread_call_param_t)' (aka 'void (*)(void *, void *)') to 'IOCommandGate::Action' (aka 'int (*)(OSObject *, void *, void *, void *, void *)') converts to incompatible function type [-Wcast-function-type-mismatch]
+ 6070 |         self->getCommandGate()->runAction((IOCommandGate::Action)
+      |                                           ^~~~~~~~~~~~~~~~~~~~~~~
+ 6071 |                                            handleSetPowerStateOff,
+      |                                            ~~~~~~~~~~~~~~~~~~~~~~
+~/ForbiddenItlwm/ForbiddenItlwm/AirportItlwmV2.cpp:6088:43: warning: cast from 'void (*)(thread_call_param_t, thread_call_param_t)' (aka 'void (*)(void *, void *)') to 'IOCommandGate::Action' (aka 'int (*)(OSObject *, void *, void *, void *, void *)') converts to incompatible function type [-Wcast-function-type-mismatch]
+ 6088 |         self->getCommandGate()->runAction((IOCommandGate::Action)
+      |                                           ^~~~~~~~~~~~~~~~~~~~~~~
+ 6089 |                                            handleSetPowerStateOn,
+      |                                            ~~~~~~~~~~~~~~~~~~~~~
+3 warnings generated.
+
+built tahoe build/ForbiddenItlwm.kext/Contents/MacOS/ForbiddenItlwm 17185408 9309a1e9b98b90ad

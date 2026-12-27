@@ -1,0 +1,412 @@
+--- a/scripts/macmini/phxfb_wujie14.cpp
++++ b/scripts/macmini/phxfb_wujie14.cpp
+@@ -50,13 +50,6 @@
+ SYSCTL_PROC(_debug, OID_AUTO, phxfb_zerocopy, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED | CTLFLAG_KERN,
+             NULL, 0, phxfb_zerocopy_sysctl, "I",
+             "1 = DCN 3.1.4 VMID15 hardware zero-copy scanout (opt-in), 0 = SSE copy baseline");
+-static int phxfb_bldark_sysctl SYSCTL_HANDLER_ARGS {
+-    int v = gPhxBlDark ? 1 : 0;
+-    return sysctl_handle_int(oidp, &v, 0, req);
+-}
+-SYSCTL_PROC(_debug, OID_AUTO, phxfb_bl_dark, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED | CTLFLAG_KERN,
+-            NULL, 0, phxfb_bldark_sysctl, "I",
+-            "1 = head 0 panel marked dark (gPhxBlDark); 0 = awake");
+ SYSCTL_INT(_debug, OID_AUTO, phxfb_wake_deflash, CTLFLAG_RW | CTLFLAG_LOCKED, &gWakeDeflash, 0,
+            "1 = cut PANEL_BLON before zcDisable and hold PANEL_BLON on display wake until fresh frame latches on OTG0");
+ SYSCTL_QUAD(_debug, OID_AUTO, phxfb_deflash_ok,      CTLFLAG_RD | CTLFLAG_LOCKED, &gBlDeflashOk,     "display wakes revealed after fresh-frame OTG0 VSYNC latch");
+@@ -111,7 +104,7 @@
+ 
+ static struct sysctl_oid *const kFbOids[] = { &sysctl__debug_phxfb_alias, &sysctl__debug_phxfb_vbl_staged, &sysctl__debug_phxfb_vbl_n,
+                                               &sysctl__debug_phxfb_vbl_late_us_sum, &sysctl__debug_phxfb_vbl_late_us_max,
+-                                              &sysctl__debug_phxfb_zerocopy, &sysctl__debug_phxfb_bl_dark,
++                                              &sysctl__debug_phxfb_zerocopy,
+                                               &sysctl__debug_phxfb_wake_deflash, &sysctl__debug_phxfb_deflash_ok,
+                                               &sysctl__debug_phxfb_deflash_tmo, &sysctl__debug_phxfb_deflash_flip_ms,
+                                               &sysctl__debug_phxfb_deflash_last_ms, &sysctl__debug_phxfb_bl_zero_guard,
+@@ -429,6 +422,75 @@
+     }
+     bool startSecond(IOService *provider);
+ 
++    // Boot-time 120 Hz: the firmware (GOP) lights the 2880x1800 panel at 60 Hz with a doubled vertical total
++    // (V_TOTAL 3840 = 1800 active + 2040 blank) at the same pixel clock and DP link rate as 3080x1920@120.
++    // Halving V_TOTAL to 1920 leaves the pixel clock and link load unchanged and makes the panel scan at its native
++    // 120 Hz (V blank 120 lines: 40 before active + 80 after; V sync pulse 16 inside it). Verified clean on this panel
++    // with phxedp120d (no HUBP underflow, OPTC overflow, DP steer overflow or DIG error; DPCD 77 77 01).
++    // Runs before measureRefresh() so fNativeRefreshMilliHz, fDualRefresh, the detailed timing and the first mode
++    // WindowServer sees are all 120 Hz (no runtime mismatch between the timer and the panel).
++    // -phxvtotal120off leaves the firmware timing alone.
++    void switchPanelToNative120() {
++        if (!fMmio || fWidth != 2880 || fHeight != 1800) return;
++        char a[8];
++        if (PE_parse_boot_argn("-phxvtotal120off", a, sizeof a)) { PFBLOG("vtotal120: -phxvtotal120off, firmware timing left alone"); return; }
++        volatile uint32_t *r = (volatile uint32_t *)fMmio->getVirtualAddress();
++        constexpr uint32_t S = 0x34c0u;
++        const uint32_t ctl = r[S + 0x1b41];
++        const uint32_t htRaw = r[S + 0x1b2a], vtRaw = r[S + 0x1b2f];
++        const uint32_t ht = (htRaw & 0x7fffu) + 1, vt = (vtRaw & 0x7fffu) + 1;
++        if (!(ctl & 1u) || ht != 3080u || vt != 3840u) {
++            PFBLOG("vtotal120: OTG0 not the firmware doubled timing (ctl 0x%x HTotal %u VTotal %u) - left alone", ctl, ht, vt);
++            return;
++        }
++        constexpr uint32_t kTargetVt = 1920u;
++        auto blank = [&](bool on) {
++            if (on) {
++                r[0x55cc] &= ~1u;                                          // DP0_STREAM: stream off
++                for (int i = 0; i < 1000 && (r[0x55cc] & 0x10000u); i++) IOSleep(1);
++                r[0x5551] &= ~1u;                                          // DIG0_FIFO: FIFO off
++            } else {
++                const uint32_t sf = r[0x55cd];                             // DP0_STEER
++                r[0x55cd] = sf | 1u | 0x1040u; IOSleep(1);
++                r[0x55cd] = (sf & ~1u) | 0x1040u;
++                const uint32_t f = r[0x5551] & ~1u;                        // DIG0_FIFO
++                r[0x5551] = f | 2u;
++                for (int i = 0; i < 1000 && !(r[0x5551] & (1u << 20)); i++) IOSleep(1);
++                r[0x5551] = f;
++                for (int i = 0; i < 1000 && (r[0x5551] & (1u << 20)); i++) IOSleep(1);
++                r[0x5551] = f | 1u;
++                r[0x55cc] |= 1u;
++                for (int i = 0; i < 1000 && !(r[0x55cc] & 0x10000u); i++) IOSleep(1);
++            }
++        };
++        // Clear the sticky pipe status bits first so the check below only sees what this switch caused.
++        r[0x3ab3] |= 1u << 31;                                             // HUBP0 underflow clear
++        r[0x4f8a] |= 1u << 12;                                             // OPTC0 underflow clear
++        const uint32_t st = r[0x55cd];
++        r[0x55cd] = st | (1u << 6) | (1u << 12); IOSleep(1);
++        r[0x55cd] = r[0x55cd] & ~((1u << 6) | (1u << 12)); IOSleep(50);
++
++        blank(true);
++        r[S + 0x1b2f] = (vtRaw & ~0x7fffu) | (kTargetVt - 1);
++        const uint32_t vtAfter = r[S + 0x1b2f];
++        blank(false);
++        IOSleep(250);
++
++        const uint32_t hubp = r[0x3ab3], optc = r[0x4f8a], steer = r[0x55cd], dig = r[0x5551];
++        const uint32_t uf = (hubp >> 28) & 7u, ouf = (optc >> 10) & 1u, ocur = (optc >> 13) & 1u, ovf = (steer >> 4) & 1u, derr = (dig >> 28) & 3u;
++        if (uf || ouf || ocur || ovf || derr || (vtAfter & 0x7fffu) != kTargetVt - 1) {
++            blank(true);
++            r[S + 0x1b2f] = vtRaw;
++            blank(false);
++            IOSleep(250);
++            PFBLOG("vtotal120: switch not clean (readback 0x%x uf=%u ouf=%u ocur=%u vasovf=%u digerr=%u) - restored V_TOTAL %u",
++                   vtAfter, uf, ouf, ocur, ovf, derr, (r[S + 0x1b2f] & 0x7fffu) + 1);
++            return;
++        }
++        PFBLOG("vtotal120: OTG0 V_TOTAL %u -> %u (raw 0x%x, readback 0x%x), pipe clean", vt, kTargetVt,
++               (vtRaw & ~0x7fffu) | (kTargetVt - 1), vtAfter);
++    }
++
+     // The firmware lit the panel at its native refresh, which the VBL timer and the mode must report: they said 60 Hz while
+     // the panel scanned at 120 (OTG frame counter: 392 frames in 3.28 s), and WindowServer composited at 60 fps (2026-10-20).
+     // Read-only: OTG0's H/V totals (DCN 3.1.4: segment 2 base 0x34c0 + 0x1b2a / 0x1b2f) and its frame counter (+0x1b4c)
+@@ -466,6 +528,20 @@
+     }
+ 
+ public:
++    // debug.phxfb_refresh_reprobe: the panel timing was switched underneath the driver (OTG0 V_TOTAL 3840 -> 1920 turns the
++    // firmware's doubled-vertical 60 Hz frame into the panel's native 120 Hz at the same pixel clock). Re-read the display
++    // engine's frame rate, restart the software VBL timer at the new period and republish, so WindowServer composites at
++    // 120 fps instead of 60. Runtime only; the boot measurement in start() is unchanged.
++    void refreshReprobe() {
++        if (fHead || !fPCI) return;
++        const uint32_t before = fRefreshMilliHz;
++        measureRefresh();
++        if (fRefreshMilliHz == before) { PFBLOG("reprobe: refresh unchanged at %u mHz", before); return; }
++        vblStop();
++        vblStart();
++        publishMode();
++        PFBLOG("reprobe: refresh %u -> %u mHz (HTotal %u VTotal %u), vbl timer restarted", before, fRefreshMilliHz, fHTotal, fVTotal);
++    }
+     void setHead(unsigned h, IOPhysicalAddress base) { fHead = h; fBase = base; }
+     unsigned head() const { return fHead; }
+     const PhxFB1Config &config() const { return fCfg; }
+@@ -521,60 +597,80 @@
+         if (gPhxPanel) gPhxPanel->panelOnline();
+         return kIOReturnSuccess;
+     }
+-    // the backlight as 0..kBlMax of full duty; false without a running PWM
++    // The OLED panel (ATNA40HQ01) ignores the DCN PWM pin: DPCD 0x702 bit0 (PWM_PIN_CAP) = 0,
++    // bit1 (AUX_SET_CAP) = 1. Brightness is the AMD AUX DPCD block: 0x320..0x323 = requested millinits (32-bit LE),
++    // 0x32E = control (1 = manual/HDR, used by OLED), 0x32F = enable, 0x326/0x32A = panel-reported avg/peak.
++    // BIOS leaves 0x32E=1, 0x32F=1, 0x320=150000 (150 nits), which is why the panel looked dim.
++    static constexpr uint32_t kBlMaxMillinits = 400000;   // ATNA40HQ01 SDR peak ~400 nits
++    int dpcdXfer(bool write, uint32_t addr, uint8_t *data, uint32_t len) {
++        if (!fMmio) return -1;
++        volatile uint32_t *r = (volatile uint32_t *)fMmio->getVirtualAddress();
++        const uint32_t A = 0x34c0u + 0x1f50u;   // AUX0
++        for (int retry = 0; retry < 6; retry++) {
++            r[A + 2] = r[A + 2] | (1u << 16);
++            r[A + 3] = r[A + 3] | 2u;
++            for (int i = 0; i < 100 && (r[A + 4] & 1u); i++) IODelay(100);
++            uint8_t req[24]; uint32_t n = 0;
++            req[n++] = (uint8_t)(((write ? 8 : 9) << 4) | ((addr >> 16) & 0xf));
++            req[n++] = (uint8_t)(addr >> 8);
++            req[n++] = (uint8_t)addr;
++            req[n++] = (uint8_t)(len - 1);
++            if (write) for (uint32_t i = 0; i < len; i++) req[n++] = data[i];
++            r[A + 1] = (r[A + 1] & ~((0x1fu << 16) | (0xfu << 4))) | (n << 16);
++            for (uint32_t i = 0; i < n; i++) r[A + 6] = 0x80000000u | (i << 16) | ((uint32_t)req[i] << 8);
++            r[A + 1] = r[A + 1] | 1u;
++            uint32_t st = 0;
++            for (int i = 0; i < 500 && !((st = r[A + 4]) & 1u); i++) IODelay(100);
++            int ret = -1;
++            if ((st & 1u) && !(st & 0x80u) && !(st & 0x7f7f00u)) {
++                uint32_t got = (st >> 24) & 0x1fu;
++                r[A + 6] = 0x80000000u | 1u;   // pick reply byte 0
++                uint8_t rep = (uint8_t)((uint8_t)(r[A + 6] >> 8) >> 4);
++                if (rep == 0) {
++                    ret = (int)got - 1;
++                    if (!write) for (int i = 0; i < ret; i++) data[i] = (uint8_t)(r[A + 6] >> 8);
++                } else if (rep & 2) {
++                    r[A + 3] = r[A + 3] | 2u;
++                    r[A + 2] = r[A + 2] | (1u << 17);
++                    IODelay(500);
++                    continue;
++                }
++            }
++            r[A + 3] = r[A + 3] | 2u;
++            r[A + 2] = r[A + 2] | (1u << 17);
++            if (ret >= 0) return ret;
++            IODelay(500);
++        }
++        return -1;
++    }
++    uint8_t fBlAuxReady = 0;
++    // the backlight as 0..kBlMax; false when the AUX DPCD read fails
+     bool backlightRead(uint32_t *level) {
+         if (!fMmio || gpuSleeping() || !level) return false;
+-        volatile uint32_t *r = (volatile uint32_t *)fMmio->getVirtualAddress();
+-        const uint32_t pc = r[kBlPeriod], cntl = r[kBlCntl];
+-        if (pc == 0xFFFFFFFFu || cntl == 0xFFFFFFFFu) return false;
+-        const uint32_t period = pc & 0xffff, bits = (pc >> 16) & 0xf;
+-        const uint64_t full = bits ? ((uint64_t)0x10000 * period) >> bits : 0;
+-        if (!full || !(cntl >> 31)) return false;
+-        const uint64_t l = (uint64_t)(cntl & 0xffff) * kBlMax / full;
++        uint8_t b[4];
++        if (dpcdXfer(false, 0x320, b, 4) != 4) return false;
++        const uint32_t milli = (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
++        const uint64_t l = (uint64_t)milli * kBlMax / kBlMaxMillinits;
+         *level = l > kBlMax ? kBlMax : (uint32_t)l;
+         return true;
+     }
+     // level 0 is dark, as on a MacBook: AppleBacklightDisplay puts the panel to sleep with brightness 0
+     bool backlightWrite(uint32_t level) {
+         if (!fMmio || gpuSleeping()) return false;
+-        volatile uint32_t *r = (volatile uint32_t *)fMmio->getVirtualAddress();
+         if (level > kBlMax) level = kBlMax;
+-        uint64_t frac = (uint64_t)level * 0x10000 / kBlMax;   // 16.16
+-        if (level && frac < 0x10000 / 100) frac = 0x10000 / 100;   // above dark, at least 1 % of full duty
+-        bool any = false;
+-        for (uint32_t q : kBlSeqs) {
+-            const uint32_t pc = r[kBlPeriod + q], cntl = r[kBlCntl + q];
+-            if (pc == 0xFFFFFFFFu || cntl == 0xFFFFFFFFu) continue;
+-            const uint32_t period = pc & 0xffff, bits = (pc >> 16) & 0xf;
+-            if (!period || !bits || !(cntl >> 31)) continue;
+-            const uint64_t duty = frac * period;
+-            const uint64_t cnt64 = (duty >> bits) + ((duty >> (bits - 1)) & 1);
+-            const uint32_t cnt = cnt64 > 0xffffu ? 0xffffu : (uint32_t)cnt64;
+-            r[kBlLock + q] = r[kBlLock + q] | 0x80000000u | 1u;                 // IGNORE_MASTER_LOCK_EN, REG_LOCK
+-            r[kBlCntl + q] = (cntl & ~0xffffu) | cnt;                           // BL_ACTIVE_INT_FRAC_CNT
+-            r[kBlLock + q] = (r[kBlLock + q] | 0x80000000u) & ~1u;
+-            for (int i = 0; i < 100 && (r[kBlLock + q] & 0x100); i++) IODelay(100);   // REG_UPDATE_PENDING
+-            any = true;
++        if (!fBlAuxReady) {
++            uint8_t one = 1;
++            if (dpcdXfer(true, 0x32e, &one, 1) < 0) return false;   // DP_SOURCE_BACKLIGHT_CONTROL: manual/HDR (OLED)
++            uint8_t zero2[2] = { 0, 0 };
++            dpcdXfer(true, 0x324, zero2, 2);                         // transition time 0 ms
++            fBlAuxReady = 1;
+         }
+-        if (level == 0) {
+-            const uint32_t pwrSeq = r[kBlPwrSeq];
+-            if (pwrSeq != 0xFFFFFFFFu) {
+-                r[kBlPwrSeq] = pwrSeq & ~1u;     // cut PANEL_BLON
+-                (void)r[kBlPwrSeq];              // flush posted MMIO write before scanout changes
+-            }
+-        } else {
+-            const uint32_t pwrSeq = r[kBlPwrSeq];
+-            const uint32_t otg0   = r[0x5001u];   // OTG0_OTG_CONTROL (bit 0 = OTG_MASTER_EN)
+-            const uint32_t vid0   = r[0x55CCu];   // DP0_DP_VID_STREAM_CNTL (bit 0 = ENABLE)
+-            const uint32_t dpg0   = r[0x4D14u];   // DPG0_DPG_CONTROL (bit 0 = DPG_EN black curtain)
+-            if (pwrSeq != 0xFFFFFFFFu && (pwrSeq & 0x10u) &&
+-                otg0 != 0xFFFFFFFFu && (otg0 & 1u) &&
+-                vid0 != 0xFFFFFFFFu && (vid0 & 1u) &&
+-                dpg0 != 0xFFFFFFFFu && ((dpg0 & 1u) == 0u)) {
+-                r[kBlPwrSeq] = pwrSeq | 1u;       // enable PANEL_BLON only when eDP pipe is live & uncurtained
+-            }
+-        }
+-        return any;
++        uint8_t en = level ? 1 : 0;
++        if (dpcdXfer(true, 0x32f, &en, 1) < 0) return false;        // DP_SOURCE_BACKLIGHT_ENABLE
++        uint8_t b[4];
++        const uint32_t milli = (uint32_t)(((uint64_t)level * kBlMaxMillinits + kBlMax / 2) / kBlMax);
++        b[0] = (uint8_t)milli; b[1] = (uint8_t)(milli >> 8); b[2] = (uint8_t)(milli >> 16); b[3] = (uint8_t)(milli >> 24);
++        return dpcdXfer(true, 0x320, b, 4) >= 0;                     // DP_SOURCE_BACKLIGHT_LEVEL
+     }
+     // Display sleep left the backlight lit over a black or torn frame (2026-10-25). Besides brightness 0, a connection
+     // powered down goes dark and gets its level back on power-up; a brightness set while dark waits.
+@@ -819,6 +915,7 @@
+         if (fHead || !fBacklight || on == !fBlDark) return;
+         if (!on) {
+             if (fBlLock) IOLockLock(fBlLock);
++            fBlAuxReady = 0;
+             __atomic_add_fetch(&fBlWakeGen, 1, __ATOMIC_RELEASE);
+             __atomic_store_n(&fBlWaitFlip, false, __ATOMIC_RELEASE);
+             __atomic_store_n(&fBlFlipSeen, false, __ATOMIC_RELEASE);
+@@ -836,6 +933,7 @@
+             bool deferBl = false;
+             uint32_t lvl = kBlMax;
+             if (fBlLock) IOLockLock(fBlLock);
++            fBlAuxReady = 0;
+             lvl = fBlUser ? fBlUser : (fBlSaved >= 64 ? fBlSaved : kBlMax);
+             if (gWakeDeflash && fBlRevealCall && !gpuSleeping()) {
+                 uint64_t tmo = 0;
+@@ -1640,15 +1738,6 @@
+     }
+ public:
+     void forceWake() {
+-        if (!fHead) {
+-            gWsAsleep = false;
+-            if (fBlDark) {
+-                PFBLOG("forceWake: clearing stuck fBlDark/gPhxBlDark via displayPower(true)");
+-                displayPower(true);
+-            } else {
+-                gPhxBlDark = false;
+-            }
+-        }
+         familyDidWake();
+         blReapply();
+     }
+@@ -1878,6 +1967,8 @@
+     uint32_t fLevel = kBlMax;
+     const OSSymbol *fProbeBrightSym = nullptr;
+     const OSSymbol *fProbeLinearSym = nullptr;
++    OSDictionary *fParams = nullptr;
++    static const uint32_t kBlMin = 16;
+ public:
+     static PhxBacklight *withFramebuffer(PhxAMDFB *fb) {
+         PhxBacklight *b = new PhxBacklight;
+@@ -1892,9 +1983,18 @@
+         return b;
+     }
+     void free() override {
++        OSSafeReleaseNULL(fParams);
+         OSSafeReleaseNULL(fProbeBrightSym);
+         OSSafeReleaseNULL(fProbeLinearSym);
+         IODisplayParameterHandler::free();
++    }
++    void syncParams(uint32_t v) {
++        if (!fParams) return;
++        IODisplay::setParameter(fParams, gIODisplayBrightnessKey, (SInt32)v);
++        IODisplay::setParameter(fParams, gIODisplayLinearBrightnessKey, (SInt32)v);
++        IODisplay::setParameter(fParams, gIODisplayUsableLinearBrightnessKey, (SInt32)v);
++        if (fProbeBrightSym) IODisplay::setParameter(fParams, fProbeBrightSym, (SInt32)v);
++        if (fProbeLinearSym) IODisplay::setParameter(fParams, fProbeLinearSym, (SInt32)v);
+     }
+     bool setDisplay(IODisplay *display) override {
+         if (!display) return true;
+@@ -1905,6 +2005,7 @@
+         if (!params) return false;
+         fLevel = fFB->backlightLevel();
+         if (!fLevel) fFB->backlightRead(&fLevel);
++        if (fLevel) fFB->backlightSet(fLevel);   // apply the saved user level to the panel at boot
+         IODisplay::addParameter(params, gIODisplayBrightnessKey, 0, kBlMax);
+         IODisplay::setParameter(params, gIODisplayBrightnessKey, (SInt32)fLevel);
+         // CoreBrightness sets the linear ones, as an Intel MacBook's framebuffer offers them
+@@ -1924,19 +2025,35 @@
+         IODisplay::addParameter(params, gIODisplayPowerStateKey, 0, kIODisplayPowerStateOn);
+         IODisplay::setParameter(params, gIODisplayPowerStateKey, kIODisplayPowerStateOn);
+         display->setProperty(gIODisplayParametersKey, params);
++        if (fParams) fParams->release();
++        fParams = params;
++        fParams->retain();
+         params->release();
+-        PFBLOG("backlight: brightness parameter on %s, %u of %u (probe keys enabled)", display->getName(), fLevel, kBlMax);
++        PFBLOG("backlight: brightness parameter on %s, %u of %u (probe keys enabled v2)", display->getName(), fLevel, kBlMax);
+         return true;
+     }
+     uint32_t fSets = 0;
+     bool doIntegerSet(OSDictionary *params, const OSSymbol *paramName, UInt32 value) override {
+-        // Handle probe conversions purely in IODisplayParameters (1:1 linear <-> user) without touching hardware PWM
+-        if ((fProbeBrightSym && paramName == fProbeBrightSym) ||
+-            (fProbeLinearSym && paramName == fProbeLinearSym)) {
+-            const uint32_t clamped = value > kBlMax ? kBlMax : value;
+-            if (params) {
+-                if (fProbeBrightSym) IODisplay::setParameter(params, fProbeBrightSym, (SInt32)clamped);
+-                if (fProbeLinearSym) IODisplay::setParameter(params, fProbeLinearSym, (SInt32)clamped);
++        // CoreDisplay::SetUserBrightness() writes brightness-probe (user value): apply it to hardware PWM.
++        // CoreDisplay::GetUserBrightness()/RefreshUserBrightness() write linear-brightness-probe to read back
++        // the 1:1 linear<->user mapping from brightness-probe; that is a query and must not touch hardware.
++        if (fProbeBrightSym && paramName == fProbeBrightSym) {
++            uint32_t v = value; if (v < kBlMin) v = kBlMin; if (v > kBlMax) v = kBlMax;
++            setProperty("PhxLastParam", const_cast<OSSymbol *>(paramName)); setProperty("PhxLastValue", value, 32); setProperty("PhxSets", ++fSets, 32);
++            fFB->trace(paramName->getCStringNoCopy(), 0x20202020, value);
++            if (!fFB->backlightSet(v)) return false;
++            fLevel = v;
++            syncParams(v);
++            setProperty("PhxDark", fFB->backlightDark());
++            return true;
++        }
++        if (fProbeLinearSym && paramName == fProbeLinearSym) {
++            uint32_t v = value; if (v < kBlMin) v = kBlMin; if (v > kBlMax) v = kBlMax;
++            setProperty("PhxLastParam", const_cast<OSSymbol *>(paramName)); setProperty("PhxLastValue", value, 32); setProperty("PhxSets", ++fSets, 32);
++            fFB->trace(paramName->getCStringNoCopy(), 0x20202020, value);
++            if (fParams) {
++                if (fProbeBrightSym) IODisplay::setParameter(fParams, fProbeBrightSym, (SInt32)v);
++                if (fProbeLinearSym) IODisplay::setParameter(fParams, fProbeLinearSym, (SInt32)v);
+             }
+             return true;
+         }
+@@ -1953,6 +2070,7 @@
+         if (paramName == gIODisplayBrightnessKey && value == 0) {
+             fFB->displayPower(false);
+             fLevel = 0;
++            syncParams(0);
+             setProperty("PhxDark", fFB->backlightDark());
+             return true;
+         } else if (paramName == gIODisplayBrightnessKey && value > 0 && fFB->backlightDark()) {
+@@ -1960,11 +2078,7 @@
+         }
+         if (!fFB->backlightSet(value)) return false;
+         fLevel = value > kBlMax ? kBlMax : value;
+-        if (params) {
+-            IODisplay::setParameter(params, gIODisplayBrightnessKey, (SInt32)fLevel);
+-            IODisplay::setParameter(params, gIODisplayLinearBrightnessKey, (SInt32)fLevel);
+-            IODisplay::setParameter(params, gIODisplayUsableLinearBrightnessKey, (SInt32)fLevel);
+-        }
++        syncParams(fLevel);
+         setProperty("PhxDark", fFB->backlightDark());
+         return true;
+     }
+@@ -2034,12 +2148,23 @@
+ SYSCTL_PROC(_debug, OID_AUTO, phxfb_lid, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_fblid, "I",
+             "test: 1 = act as if the lid closed, 0 = as if it opened (the panel leaves the desktop beside an external monitor)");
+ 
++static int sysctl_fbreprobe SYSCTL_HANDLER_ARGS {
++    int v = 0;
++    int err = sysctl_handle_int(oidp, &v, 0, req);
++    if (err || !req->newptr) return err;
++    if (v && gFbSelf[0]) gFbSelf[0]->refreshReprobe();
++    return 0;
++}
++SYSCTL_PROC(_debug, OID_AUTO, phxfb_refresh_reprobe, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, 0, 0, sysctl_fbreprobe, "I",
++            "write 1 after the panel timing changed live: re-measures the OTG0 frame rate and restarts the VBL timer at it");
++
+ static bool gFb0WakeSysctl = false;
+ static void phxFbWakeInstall(PhxAMDFB *fb) {
+     if (!gFbSelf[0]) gFbSelf[0] = fb;
+     if (!gFb0WakeSysctl) {
+         sysctl_register_oid(&sysctl__debug_phxfb_wake);
+         sysctl_register_oid(&sysctl__debug_phxfb_lid);
++        sysctl_register_oid(&sysctl__debug_phxfb_refresh_reprobe);
+         gFb0WakeSysctl = true;
+     }
+ }
+@@ -2206,6 +2331,7 @@
+         if (const uint32_t u = blLoad()) { fBlUser = fBlLastOn = fBlSaved = u; backlightWrite(u); PFBLOG("backlight: the user's level %u from NVRAM", u); }
+     }
+ 
++    switchPanelToNative120();
+     measureRefresh();
+     fNativeRefreshMilliHz = fRefreshMilliHz;
+     fCurModeID = 1;
