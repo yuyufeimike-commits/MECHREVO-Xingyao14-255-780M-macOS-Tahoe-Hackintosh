@@ -50,7 +50,7 @@
     - OpenCore 1.0.8（BSD-3-Clause）、Lilu 1.7.3、VirtualSMC 1.3.8、AppleALC 1.9.9、RestrictEvents 1.1.7、AMFIPass 1.4.1、BrightnessKeys 1.0.3、BlueToolFixup 2.7.2、VoodooPS2Controller 2.3.8。
     - 许可证：各项目上游（多为 MIT / BSD-3-Clause / GPL-2.0）。
 11. **其他 EFI 内 kext**
-    - `SMCBatteryManager 1.3.8`（ru.usrsse2，VirtualSMC 插件）、`ECEnabler 1.0.6`（1Revenger1）、`RealtekRTL8111 3.0.4`（insanelymac）、`AppleMCEReporterDisabler 1.2`（xlnc）、`SimpleHDA 1.0.0`（cn.laobamac）、`USBPorts 1.0`（Disabled）、`PhxGpioProbe` / `PhxXhciKick` / `PhxCPPC 1.0.3` / `PhxBringup` 等，遵循各自上游许可证。`PhxS0ix` 未启用且已从仓库 EFI 移除。
+    - `SMCBatteryManager 1.3.8`（ru.usrsse2，VirtualSMC 插件）、`ECEnabler 1.0.6`（1Revenger1）、`RealtekRTL8111 3.0.4`（insanelymac）、`AppleMCEReporterDisabler 1.2`（xlnc）、`SimpleHDA 1.0.0`（cn.laobamac）、`USBPorts 1.0`（Disabled）、`PhxGpioProbe` / `PhxXhciKick` / `PhxCPPC 1.0.3` / `PhxBringup` 等，遵循各自上游许可证。**v1.3 起 `PhxBringup` 为上游 lhdswl `9cf7cda` 的 B79（`8BA4FC6A…`），`PhxS0ix` v22.3.0（`2CAA653D…`，仅用于 `PhxCLPC`/`pmChooseCPU`）与 `NVMTLDriver` v62（`B0357A13…`）同样来自 `lhdswl/mechrevo-wujie14-macos-tahoe`；v1.2 的 300×190 mm HiDPI 补丁来自其 `d20ee21`（Issue #4）。**
     - `VoodooI2C 2.9.1`、`VoodooI2CHID`、`VoodooGPIO 1.1`、`VoodooInput 1.1.7`：触控板；遵循上游许可证（GPL-2.0 等）。
 
 ## 4. 本仓库新增内容

@@ -231,6 +231,19 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 - **zxystd** — IntelBluetoothFirmware（及旧 itlwm 回退）、**VoodooI2C**、**RealtekRTL8111**、**ECEnabler**、**SMCBatteryManager**、**SimpleHDA** 等。
 - **miluSam / nullarc PR #72** — 120Hz 详细时序与 reprobe 思路（本仓库最终采用驱动内 V_TOTAL 减半方案，未使用其 2ppc 重训路线）。
 
+### 7.1 GPU 驱动栈出处（版本 / 来源项目）
+
+| 组件（本仓库或系统层） | 版本 / UUID | 来源项目 | 署名 / 许可 |
+|---|---|---|---|
+| `EFI/OC/Kexts/PhxBringup.kext` | **B79** `8BA4FC6A…` | [lhdswl/mechrevo-wujie14-macos-tahoe](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `9cf7cda`（基础来自 [luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)） | lhdswl；MIT / GPL-2.0（可选） |
+| `EFI/OC/Kexts/PhxS0ix.kext` | **v22.3.0** `2CAA653D…` | lhdswl `9cf7cda`（White-Mac Scheduler 2.0；基础 `nullarc`） | lhdswl；MIT / GPL-2.0（可选） |
+| `EFI/OC/Kexts/PhxCPPC.kext` | 1.0.3 `DC01E5A8…` | `nullarc` 体系 / lhdswl | MIT / GPL-2.0（可选） |
+| `/Library/GPUBundles/NVMTLDriver.bundle`（系统层 v1.3；仓库 `Components/` 内为 M9E 快照） | **v62** `B0357A13…`（仓库快照 M9E） | **lhdswl** PhxNativeMetal（零 Vulkan）；基础 [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver) + `nullarc` + [air-to-nir](https://github.com/UniXNU) + 静态链接 Mesa | **PolyForm Noncommercial 1.0.0**（NullMoth Systems）+ BSD-2-Clause-Patent + MIT |
+| `Components/PhxAccel.kext`（+ `Patches/hidpi/phxfb_wujie14.cpp` 源码） | **v1.2** `B36D8116…` | 本仓库构建；300×190 mm 补丁来自 lhdswl `d20ee21`（Issue #4）+ 本仓库 120Hz / DPCD 亮度 / probe；基础 `nullmoth/nvidia-macos-driver` + `nullarc` | **PolyForm Noncommercial 1.0.0** + 本仓库 MIT |
+| `phxboot.sh` / `full.sh` / `phxcppcd.sh`（`/Users/Shared/gpu/`） | 上游 `9cf7cda` + 本仓库 phxcppcd 1 处修订 | lhdswl（基础 `nullarc` 运行时脚本） | MIT |
+
+> 逐项“谁修的、功劳归谁”的完整表见 [Docs/18](Docs/18-项目归属与贡献矩阵.md)；许可证全文见 [LICENSES/](LICENSES/) 与 [NOTICE.md](NOTICE.md)。
+
 ---
 
 ## 8. 许可证
@@ -245,19 +258,8 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 
 ---
 
-## 9. 上传到 GitHub（建议）
+## 9. 版本与下载
 
-```bash
-cd MECHREVO-Xingyao14-255-Hackintosh
-git init
-git add .
-git commit -m "feat: MECHREVO Xingyao14 255 (R7 H 255 / 780M) macOS Tahoe 26.6.2 hackintosh package v1.1"
-git branch -M main
-git remote add origin git@github.com:<你的账号>/<仓库名>.git
-git push -u origin main
-```
-
-上传前再次确认：
-- `EFI/OC/config.plist` 里没有真实序列号/MLB/UUID/ROM（本仓库已是占位符）。
-- 没有把 `~/Library/Logs`、`/Users/Shared/gpu/backup`、`/Users/Shared/gpu/*.log` 等含个人信息的文件提交进去。
-- 如 GitHub 提示大文件：最大单文件为 `Components/NVMTLDriver.bundle/Contents/MacOS/NVMTLDriver`（约 17 MB）和 `EFI/OC/Kexts/ForbiddenItlwm.kext`（约 16 MB），均低于 100 MB 限制；若使用 Git LFS 可自行迁移。
+- 当前版本：**v1.3**（2026-12-29）—— 见 [CHANGELOG.md](CHANGELOG.md)；发布包与源码快照见 [Releases](https://github.com/yuyufeimike-commits/MECHREVO-Xingyao14-255-780M-macOS-Tahoe-Hackintosh/releases)。
+- 历史：v1.0（首个整合发布）→ v1.1（星耀14Bar 定制 + VCN decode-only）→ v1.2（AC 功耗墙 + ALC256 耳机孔 + S4 部署 + 内屏 HiDPI）→ **v1.3（B79 + PhxS0ix v22.3 + NVMTL v62 修复锁屏白屏 / CLPC+chooseCPU）**。
+- 安装与回滚按功能分脚本：`Tools/install-efi.sh`、`Tools/install-gpu-stack.sh`、`Patches/hidpi/`、`Patches/sched-b79/`；验证用 `Tools/verify-system.command` 或各 `Patches/*/verify-*.sh`。
