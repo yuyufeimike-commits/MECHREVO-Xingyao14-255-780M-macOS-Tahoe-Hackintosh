@@ -1,0 +1,88 @@
+--- a/Patches/120hz/phxfb_wujie14.cpp
++++ b/Patches/hidpi/phxfb_wujie14.cpp
+@@ -191,6 +191,9 @@
+     bool fHiRes = false;         // advertise kDisplayModeValidForHiResFlag (-phxhidpioff disables)
+     bool fXModes = false;        // advertise DCN3.14 DSCL0 scaled rasters (-phxscaleoff disables)
+     bool fDualRefresh = false;   // advertise 60 Hz paired modes alongside 120 Hz (-phxrefreshoff disables)
++    bool fPanelDimsValid = false;// advertise 300x190 mm physical size & NativeFlag on WUJIE 14 panel (-phxnodims disables)
++    static constexpr uint16_t kPanelWidthMM  = 300; // BOE/Tianma TL140ADXP24-0 active width (mm, 243.8 DPI / 9.6 ppmm)
++    static constexpr uint16_t kPanelHeightMM = 190; // BOE/Tianma TL140ADXP24-0 active height (mm)
+     // Scaled rasters for WUJIE 14 (2880x1800 panel):
+     //   x=0: 3360x2100 -> 1680x1050 HiDPI (pitch 3392, 64-px aligned)
+     //   x=1: 3840x2400 -> 1920x1200 HiDPI (pitch 3840, 64-px aligned)
+@@ -509,13 +512,41 @@
+             return;
+         }
+         const uint32_t ht = r[0x34c0 + 0x1b2a] + 1, vt = r[0x34c0 + 0x1b2f] + 1;
+-        const uint32_t c0 = r[0x34c0 + 0x1b4c] & 0xffffff; const uint64_t t0 = mach_absolute_time();
+-        IOSleep(2000);
+-        const uint32_t c1 = r[0x34c0 + 0x1b4c] & 0xffffff; const uint64_t t1 = mach_absolute_time();
++        // Fast edge-synchronized OTG0 frame-counter measurement (~115 ms instead of 2000 ms boot stall):
++        // latch both t0 and t1 within <=100 us of a rising frame-counter edge (<0.09% error at 120 Hz,
++        // 4.6x more accurate than unaligned IOSleep(2000)), with automatic 2000 ms fallback if edge misses.
++        auto waitEdge = [&](uint32_t &outC, uint64_t &outT) -> bool {
++            const uint32_t initC = r[0x34c0 + 0x1b4c] & 0xffffff;
++            for (unsigned waitedUs = 0; waitedUs < 50000u; waitedUs += 100u) {
++                IODelay(100);
++                const uint32_t curC = r[0x34c0 + 0x1b4c] & 0xffffff;
++                if (curC != initC) {
++                    outC = curC;
++                    outT = mach_absolute_time();
++                    return true;
++                }
++            }
++            return false;
++        };
++        uint32_t c0 = 0, c1 = 0;
++        uint64_t t0 = 0, t1 = 0;
++        bool edgeOk = waitEdge(c0, t0);
++        if (edgeOk) {
++            IOSleep(100);
++            edgeOk = waitEdge(c1, t1);
++        }
++        uint32_t frames = edgeOk ? ((c1 - c0) & 0xffffff) : 0;
++        if (!edgeOk || frames < 4) {
++            c0 = r[0x34c0 + 0x1b4c] & 0xffffff;
++            t0 = mach_absolute_time();
++            IOSleep(2000);
++            c1 = r[0x34c0 + 0x1b4c] & 0xffffff;
++            t1 = mach_absolute_time();
++            frames = (c1 - c0) & 0xffffff;
++        }
+         const auto timingAfter = phx::readOtgTiming(r);
+         mm->release();
+         uint64_t ns; absolutetime_to_nanoseconds(t1 - t0, &ns);
+-        const uint32_t frames = (c1 - c0) & 0xffffff;
+         if (!ns || frames < 2 || ht < 100 || vt < 100) { PFBLOG("refresh: OTG0 irregular (ctl 0x%x, %u frames), 60 Hz assumed", ctl, frames); return; }
+         uint32_t mhz = (uint32_t)(((uint64_t)frames * 1000000000000ull) / ns);
+         static const uint32_t kStd[] = { 48000, 50000, 60000, 75000, 90000, 100000, 120000, 144000, 165000, 240000 };
+@@ -1604,6 +1635,11 @@
+         info->flags = kDisplayModeValidFlag | kDisplayModeSafeFlag | kFramebufferSupportsGammaCorrection;
+         if (mode == 1) info->flags |= kDisplayModeDefaultFlag;
+         if (fHiRes) info->flags |= kDisplayModeValidForHiResFlag;
++        if (fPanelDimsValid) {
++            info->imageWidth  = kPanelWidthMM;
++            info->imageHeight = kPanelHeightMM;
++            if (x < 0) info->flags |= kDisplayModeNativeFlag;
++        }
+         return kIOReturnSuccess;
+     }
+     UInt64 getPixelFormatsForDisplayMode(IODisplayModeID, IOIndex) override { return 0; }
+@@ -2340,10 +2376,16 @@
+     fHiRes = !PE_parse_boot_argn("-phxhidpioff", arg, sizeof arg);
+     fXModes = fHiRes && fMmio && fXLock && fWidth == 2880 && fHeight == 1800 && !PE_parse_boot_argn("-phxscaleoff", arg, sizeof arg);
+     fDualRefresh = (fNativeRefreshMilliHz >= 100000) && !PE_parse_boot_argn("-phxrefreshoff", arg, sizeof arg);
++    fPanelDimsValid = (fWidth == 2880 && fHeight == 1800 &&
++                       ((fHTotal == 3040 && fVTotal == 1889) || (fHTotal == 3080 && fVTotal == 1920))) &&
++                      !PE_parse_boot_argn("-phxnodims", arg, sizeof arg);
+     setProperty("PhxFBHiResModeFlag", fHiRes);
+     setProperty("PhxFBScaledModesEnabled", fXModes);
+     setProperty("PhxFBDualRefreshEnabled", fDualRefresh);
+-    PFBLOG("modes: HiDPI=%d scaled=%d dualRefresh=%d (%u modes)", fHiRes, fXModes, fDualRefresh, (unsigned)getDisplayModeCount());
++    if (fPanelDimsValid)
++        setProperty("PhxFBPanelDimsMM", ((uint64_t)kPanelWidthMM << 16) | kPanelHeightMM, 32);
++    PFBLOG("modes: HiDPI=%d scaled=%d dualRefresh=%d dims=%s (%u modes)", fHiRes, fXModes, fDualRefresh,
++           fPanelDimsValid ? "300x190mm" : "none", (unsigned)getDisplayModeCount());
+ 
+     if (!IOFramebuffer::start(provider)) {
+         if (fBlLock) { IOLockFree(fBlLock); fBlLock = nullptr; }

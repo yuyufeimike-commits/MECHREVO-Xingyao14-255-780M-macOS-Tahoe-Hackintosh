@@ -1,5 +1,77 @@
 # CHANGELOG
 
+## v1.3 — 2026-12-29（开机锁屏白屏修复：PhxBringup B79 + PhxS0ix v22.3 + NVMTL v62 + irq-fence MSI；CPU 响应；归属与局限文档）
+
+### 新增 / 完成
+
+- **开机首次锁屏白屏 → ✅ 已修复（2026-12-29 两次重启实测：13:03 / 13:19）**
+  - 根因（v1.2 修完分辨率后仍白屏的原因）：**三层版本错配** —— ① GPU 内核栈仍是 `PhxBringup Build 68`（`BFC93CC9`），与已生效的 NVMTL v57 不配套（上游要求 B77+）；② EFI 里有 `PhxS0ix.kext v21.5.0` 但 `config.plist → Kernel → Add` **未启用**，`PhxCLPC`/`pmChooseCPU`/0 µs 升档**从未加载**；③ `debug.phx_irq_fence=0`（250 µs 轮询、5 s fallback），对应日志 `synchronize timed out` / `timed out fence` / `Render callback delayed 2.87–7.85 s`；另 NVMTL v57 缺 v59–v62 的 Blit 死锁 / WindowServer 热路径 / AIR 切片裁剪修复。
+  - 修复（对齐上游 [`lhdswl/mechrevo-wujie14-macos-tahoe`](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `main @ 9cf7cda`，**修复功劳归上游 lhdswl；底层架构归 `luuumi-dev/nullarc` / `QiRanChenk/nullarc` / `nullmoth/nvidia-macos-driver`**）：
+    - EFI：`PhxBringup.kext` → **Build 79**（`8BA4FC6A-90DB-3108-9775-289127F37F85`）；`PhxS0ix.kext` → **v22.3.0**（`2CAA653D-54FA-33BA-B520-83D9621D0461`，White-Mac Scheduler 2.0：PhxCLPC + pmChooseCPU + 0 µs 瞬时升档 / 1.5 ms 降档滞回 / 电池 CC6 聚拢）；`config.plist` 在 `PhxCPPC` 后新增 `PhxS0ix.kext` 一条（幂等）。
+    - GPU 驱动：`NVMTLDriver` v57 `61EF659D` → **v62**（`B0357A13-6D8E-365A-8C8F-29C436759A74`），经上游 `switch_metal_driver.sh --upgrade-ws` 安装；保留 WindowServer 门禁 `/Users/Shared/gpu/phx-native-windowserver`。
+    - 运行时：`phxboot.sh` / `full.sh` 换上游 9cf7cda 版；`phxcppcd.sh` 换上游 9cf7cda 版 + **本仓库 1 处修订**（§7 S0i3 睡眠策略 gate 到 `ctl/sleep-mode`，保留 12-28 的 S4 方案，不改 `pmset`）；`ctl/{cppc-mode,clpc,choose-cpu}=auto`、`ctl/rsmu-auto=0`（保留 DPTC 28 W/15 W）、`ctl/irq-fence=1`（B79 硬件 MSI 围栏唤醒，phxcppcd 等 bringup 完成后写入）。
+    - **保留未动**：本仓库自编 `Components/PhxAccel.kext` v1.2（`B36D8116`，含 `switchPanelToNative120`——上游 `73BAA08D` 无此逻辑）、`ctl/gpu-cap=eco`、`ctl/zerocopy=0`、`ctl/vcn=decode`。
+  - 实测：
+    - 13:19 boot：白屏消失；开机显示重配 **0.101 s**（v1.2 为 2.075 s）；首次锁屏 `lockScreenImmediate→animationDidStop` **1.18 s**（13:20:01.874→03.050；此前 13:04 为 2.03 s）；`Render::Server callback delayed` **0**（此前 2.87/1.78/7.85 s）；`synchronize timed out` 22 次（集中在 13:19:28–31 登录前/过渡，约 3 s，不再白屏）、`timed out fence` 3 次；`debug.phx_irq_fence=1`、`irq_stat on=1 active=1 msi=1 irqs=46717 fallbacks=130 missed=4 rearm=4`；`phxs0ix_ready=1`、`clpc=2`、`choose_cpu=2`、`choose_pack=1`、`hold_us=1500`、`clpc_stat max_cb_ns=34914 dedup=88%`；`PhxCLPC` 接管全部 16 CPU；`phx_pm_mode=2 / gfx_max=1200`。
+    - 说明：`fallbacks=130` 主要来自开机早期（`irq-fence` 写入之前），不是“从开机起 0 fallback”；热启用后 3 分钟维持 13 未增长。
+- **CPU 响应优化（v1.3 起生效，归属同上游 PhxS0ix v22.3）**
+  - 开启 `PhxCLPC`（按任务 QoS 调 EPP，AC 下 `debug.phx_cppc_epp=128`）+ `pmChooseCPU`（优选核免 SMT 争用、电池 CC6 核心聚拢）+ 0 µs 瞬时升档 + 1.5 ms 降档滞回；配合 `irq-fence=1` 硬件 MSI 唤醒 GPU 围栏（缩短登录/锁屏过渡等待）。`ctl/cppc-boost=1` 保持。
+- **文档与脚本**
+  - 新增 [Docs/17](Docs/17-内核栈升级与锁屏白屏修复.md)（问题、归属、实测、用法、局限、回滚）、[Docs/18](Docs/18-项目归属与贡献矩阵.md)（逐驱动/补丁的**来源项目、原作者、主要功劳、本仓库角色、许可矩阵**）、[Docs/19](Docs/19-GitHub协作机制入门.md)（fork / issue / PR / star / release / CI 等机制 + 本项目实操）。
+  - 新增 `Patches/sched-b79/`：`install_sched_b79.sh`（参数化上游目录与 EFI 挂载点；幂等；备份）、`rollback_sched_b79.sh`、`verify_after_boot.sh`、`phxcppcd.sh`（上游 9cf7cda + 本地 S0i3 opt-in 修订）、`README.md`。
+  - `EFI/OC/Kexts/` 新增 `PhxBringup.kext`（B79）、`PhxS0ix.kext`（v22.3.0）；`EFI/OC/config.plist` 增 `PhxS0ix.kext` 一条；`Components/README.md`、`README.md` 同步。
+
+### 已知未完成 / 局限（v1.3）
+
+- 登录过渡仍有 CA `synchronize timed out` 22 次（约 3 s 窗口，`callback delayed=0`，不白屏）——遗留观察项，未根治。
+- 首次锁屏 1.18 s 仍可感知；候选 A/B：`ctl/clpc=sprint` 或 `ctl/cppc-mode="epp 0"`（会关 CLPC），未做。
+- 零拷贝本次为 `ctl/zerocopy=0`（A/B 变量），尚未在 B79 下重开 `zerocopy=1` 验证。
+- `ctl/gpu-cap=race` 本机不适用（120 Hz 桌面 GPU `busy=99%` → 钉 2.6 GHz / 25 W，抢 CPU boost），保持 `eco`。
+- 上游安装脚本 `OC_DEV` 写死 `/dev/disk0s2`；本机 EFI 是 `/dev/disk0s5`（`ESP-MAC`），本仓库脚本已适配。
+- 不要用上游 `PhxAccel` `73BAA08D` 替换本机 v1.2（缺 `switchPanelToNative120`，120 Hz 会失效）。
+- 许可：`NVMTLDriver` / `PhxAccel` 为 **PolyForm Noncommercial 1.0.0**（仅非商业用途）；`PhxBringup`/`PhxCPPC`/`PhxS0ix` 等为 MIT / GPL-2.0 可选；`air-to-nir` 为 BSD-2-Clause-Patent；Mesa 部分 MIT。
+- S4 真实睡眠→唤醒、外接 HDMI/USB-C DP、VCN 硬解+硬编并发（默认 decode-only）未覆盖，同前。
+
+## v1.2 — 2026-12-29（2026-12-28～29 工作整理：AC 适配器与功耗墙 · 耳机孔补丁 · 登录项清理 · S4 休眠待实测 · 内屏 300×190 mm HiDPI）
+
+### 新增 / 完成
+
+- **电源适配器（AC）识别 + DPTC 功耗墙（`SSDT-ALIB.aml` ALIBFIX rev 5）**
+  - 根因：固件 `SSDT-1` 的 `ALIB(0x01)` → `A026()` 没有 `Return` → 每 60 s `AE_AML_NO_RETURN_VALUE`，`ACAD._PSR` 失败、`ACDC` 永不更新 → `pmset` 一直 `Battery Power`；EFI 里的 `SSDT-ALIB.aml` 因 `config.plist` 没有 `ALIB → XLIB` rename 而 `AE_ALREADY_EXISTS`，从未生效。
+  - 修复：`config.plist → ACPI → Patch` 新增 `ALIB -> XLIB rename`（Find `14 42 5D 'ALIB' 02` → Replace `14 42 5D 'XLIB' 02`，Count 1，TableSignature SSDT）；`ACPI/SSDT-ALIB.aml` 升级为 **rev 5**（OEM `DRIP`/`ALIBFIX`，364 B，源码 `ACPI/SSDT-ALIB.dsl`）。
+  - rev 5：Darwin 下 `ALIB(0x01)=Return Zero`；`ALIB(0x0C)` 的 DPTC `MSID 0x05/0x06/0x07` 直调 `\_SB.A018(0x14/0x15/0x16,…)` 写三档（绕过 A032 无返回值路径）：`ALF0==0`（开机默认）一律 Performance **28000/45000/35000 mW**，见到 Performance SPL 请求 `0x6D60` 后置 `ALF0=1` 交还 EC（Fn+X → Balance **15000/30000/25000** ↔ Performance）。
+  - 验证：`pmset -g batt = AC Power`、日志 `AE_AML_NO_RETURN_VALUE` 0 条；**Fn+X 实测 15W（16 线程 2.60–2.75 GHz / 12.7–16.9W / 42–43℃）↔ 28W（3.68–3.82 GHz / 23–34W / 52–54℃）**，开机默认 28W。详见 [Docs/13](Docs/13-电源适配器与功耗墙-ALIB.md)。
+
+- **耳机孔修复（Realtek ALC256，kext 层补丁，无启动项）**
+  - 更正：本机 codec 是 **Realtek ALC256**（`0x10ec0256`，子系统 `1d05:e005`）；旧文档写的 “Senary SN6140” 是另一台机器的。
+  - 根因：layout 21 下 ALC256 的 UAJ 在自动模式，`GET_PIN_SENSE(0x21)` 恒 0 → 只有 `'ispk'` 没有 `'hdpn'`。把 UAJ 切 manual/headset-mode（`0x20:45=0xd089`、`0x20:1b=0x0c4b`、`0x20:06=0x6104`、`0x57:03=0x09a3`、`0x57:05=0x3680`、`0x21` pin ctl `0xc0` + unsol `0x83`）后 sense=0x80000000，AppleHDA 建出 `hdpn`。
+  - 实现：`EFI/OC/Kexts/AppleALC.kext/Contents/Info.plist` → `HDAConfigDefault` 中 `CodecID=283902550`、`LayoutID=21` 的条目 `ConfigData` 80→136 B、`WakeConfigData` 16→72 B（追加 14 个 HDA 帧）；`config.plist` boot-args 追加 `alcapplid=21 alcverbs=1`，HDEF DeviceProperties 加 `apple-layout-id=<15000000>`。
+  - **移除了 LaunchDaemon `local.alcjack` + `/usr/local/libexec/hpfix/`**（不再有启动项）；**不要**把 `Info.plist` 存成二进制 plist（OpenCore 只认 XML plist，二进制会导致 AppleALC 完全不加载、整机无音频）。
+  - 重启验证：AppleALC 1.9.9 加载、无 alcjack 进程；coef 读回一致；`Output Source` 随插拔在 耳机(`0x21 ctl=0xc0`)/内置扬声器(`0x14 ctl=0x40`) 切换，听感用户确认。详见 [Docs/14](Docs/14-耳机孔与第二组扬声器.md)。
+
+- **登录项 / 后台项清理（系统层，不在 EFI 内）**
+  - 停用 Adobe Acrobat 的 3 个启动项（`com.adobe.ARMDC.Communicator`、`com.adobe.ARMDC.SMJobBlessHelper` → `/Library/LaunchDaemons/*.plist.disabled`；`com.adobe.ARMDCHelper.*` → `/Library/LaunchAgents/*.plist.disabled`），删除调试残留 `local.logdump`；重启后 `sfltool dumpbtm` 中 adobe/logdump 记录归零。
+  - 保留的启动项：`local.phxboot`、`local.phxcppcd`、`local.vcnboot`（GPU 栈），`com.mike.tahoe-dynamic-wallpaper`，`local.phx.allow-nn`，`com.wujie14.wujiebar`。
+
+- **睡眠：S4 休眠方案已部署（⚠️ 未实测）**
+  - `EFI/OC/ACPI/SSDT-S3-FAKE.aml`（OEM `STRIX`/`S3FAKE`，Darwin 下伪造 `_S3`）、`EFI/OC/Kexts/PhxSleepPolicy.kext`（1.0.0，`org.nullarc.PhxSleepPolicy`，强制 `kTypeHibernate`）、`config.plist` `HibernateMode=Auto`、`DiscardHibernateMap=true`、Kernel Add 第 2 位插入 `PhxSleepPolicy.kext`、ACPI Add 追加 `SSDT-S3-FAKE.aml`；系统 `pmset hibernatemode 25 standby 0 autopoweroff 0 tcpkeepalive 0 powernap 0`。
+  - 状态：开机已加载生效（`ACPI: sleep states S3 S4 S5`、`PMRD: sleep params v2, type 4`、`debug.phxsleep_installed=1`），A1 静态验证 `PASS=17 WARN=1 FAIL=0`；**`kern.hibernatecount=0`，还未做过一次真实睡眠→唤醒**。详见 [Docs/15](Docs/15-睡眠S4方案-已部署待实测.md)。
+
+- **内屏 300×190 mm HiDPI / 登录分辨率修复（✅ 已实测生效，2026-12-29）**
+  - 根因（上游 Issue #4）：`PhxAMDFB::getInformationForDisplayMode()` 未填 `imageWidth/imageHeight`、native 模式无 `kDisplayModeNativeFlag`，且缺 `DisplayProductID-717` 覆盖 → 内屏被当成 `unkn/0x717`、72 dpi / 47.2"；登录界面按 2880×1800 @1x 排版，输密码后切 1440×900 @2x 触发 9.78 s 显示重配 + WindowServer 59 次 CA 超时（白屏、窗口 Y=-870）。
+  - 修复：`Patches/hidpi/phxfb_wujie14.cpp`（v1.2 最终版）填 `imageWidth/Height=300/190` + native 模式 `kDisplayModeNativeFlag`、发布 `PhxFBPanelDimsMM`、兼容 `3040×1889`/`3080×1920` 时序；`measureRefresh()` 改为边沿同步快速测量（2000 ms → ~108 ms，13 帧 / 108.5 ms → 120.000 Hz）；`getInformationForDisplayMode` 只填尺寸，不含 detailed timing。
+  - 配套：安装 `/Library/Displays/.../DisplayVendorID-756e6b6e/DisplayProductID-717`（300×190 mm、9.6 ppmm、IOGFlags=4、2880×1800、17 档 scale-resolutions）；清理 WindowServer plist（系统级 + ByHost）各 6 条残留 1x 2880×1800 单屏条目；EFI `UEFI.Output.UIScale` 0→2；重编 `Components/PhxAccel.kext`（UUID `B36D8116-1769-3B37-ADD3-9926A05F83D7`，410,528 B）。
+  - 实测（12-29 12:38 重启）：`PhxFB: modes: HiDPI=1 scaled=1 dualRefresh=1 dims=300x190mm (8 modes)`；`refresh: OTG0 3080x1920 totals, 13 frames in 108529 us -> 120.000 Hz`；登录阶段重配 `12:38:31.931→34.006` = **2.075 s**；锁屏/Installer Progress 窗口 frame=1440×900；`CGDisplayMode` 1440×900 px 2880×1800、`CGDisplayScreenSize` **299.8×189.7 mm** @120.0 Hz。安装/回滚/验证：`Patches/hidpi/{install_hidpi_fix.sh,rollback_hidpi_fix.sh,verify-hidpi.sh}`。详见 [Docs/16](Docs/16-内屏HiDPI与分辨率修复.md)。
+  - 环境备注：12-29 排查白屏期间把系统层 `NVMTLDriver.bundle` 升到了上游 v57（M14C，18,295,616 B，UUID `61EF659D…`，需 Build 77+ 配套）；仓库 `Components/NVMTLDriver.bundle` 仍是 v1.1 的 M9E 未替换。
+
+### 已知未完成 / 不启用
+
+- **S4 休眠实测**：未做（见 Docs/15 §4 的前置条件与脚本）；失败可 `sleep-fix/admin/rollback-s4.sh`。
+- **第二组扬声器 pin `0x1b`**：曾由 `alcjack` daemon 在外放时开；改成静态 `ConfigData` 后被 SimpleHDA 初始化清零（`0x1b ctl=0`）→ **当前不自动启用**（不影响主喇叭/耳机）。要恢复需改 pin default config 或 layout/Platforms path map（与已回滚的 step5 同风险，未做）。
+- **外放音质（发闷/单薄）**：未解决，用户已放弃继续调。失败尝试：step5 把 layout 70 的 IntSpeaker SignalProcessing 搬给 layout 21 → `AppleHDADriver !registered, !matched`、整机无音频（已回滚为原版 AppleALC 二进制 sha `2d5f6ad1…`）；eqMac 1.9.2 试装后已卸载。
+- **开机首次锁屏白屏（未解决，12-29 实测仍在）**：分辨率重配降到 2.08 s 后，开机登录过渡仍有 WindowServer CoreAnimation `synchronize timed out` ×11、`timed out fence` 多次、`Render::Server callback delayed` 2.87/1.78/7.85 s；12:40:27 零拷贝 `FAULT TRIP! FAULT_STAT=0x1 FAULT_ADDR=0x0_08000000` 自动回退 SSE（与上游 Issue #3 同签名，现 `debug.phxfb_zerocopy=0`）。内核仍是 PhxBringup Build 68（`phx-build=68`）；下一步升级内核栈 B77/B79 或 `zerocopy-off` A/B。见 Docs/16 §5。
+- 其余 v1.1 未完成项不变（外接 HDMI/USB-C DP、GFXOFF 空闲、隔空投送端到端实传等）。
+
 ## v1.1 — 2026-12-27（星耀14Bar 定制 + VCN 并发修复 + 调频实测）
 
 ### 新增 / 完成

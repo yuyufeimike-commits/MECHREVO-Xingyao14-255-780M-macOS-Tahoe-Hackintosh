@@ -3634,7 +3634,10 @@
 					<data>
 					ASccEAEnHQEBJx6gAScfkAFHHCABRx0BAUce
 					FwFHH5ABlxwwAZcdEAGXHosBlx8CAhccUAIX
-					HRACFx4rAhcfAgFHDAICFwwCAZcHJQIXCIM=
+					HRACFx4rAhcfAgFHDAICFwwCAZcHJQIXCIMC
+					BQAbAgQMSwIFAEUCBNCJAgUABgIEYQQFdQAD
+					BXQJowV1AAUFdDaAAhcHwAIXCIMBtwdAAbOw
+					AA==
 					</data>
 					<key>FuncGroup</key>
 					<integer>1</integer>
@@ -3642,7 +3645,9 @@
 					<integer>21</integer>
 					<key>WakeConfigData</key>
 					<data>
-					AUcMAgIXDAIBlwclAhcIgw==
+					AUcMAgIXDAIBlwclAhcIgwIFABsCBAxLAgUA
+					RQIE0IkCBQAGAgRhBAV1AAMFdAmjBXUABQV0
+					NoACFwfAAhcIgwG3B0ABs7AA
 					</data>
 					<key>WakeVerbReinit</key>
 					<true/>
