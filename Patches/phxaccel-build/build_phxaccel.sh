@@ -21,6 +21,7 @@ cp "$PHXFB" "$P/accel/phxfb.cpp"
 cp "$HERE/nvrm_accel_wujie14.cpp" "$P/accel/nvrm-accel.cpp"
 cp "$HERE/phxagdc_wujie14.cpp" "$P/accel/phxagdc.cpp"
 cp "$HERE/phxscale_tables_wujie14.h" "$HERE/phx_smu_pm.h" "$HERE/phx_panel_timing.h" "$P/accel/"
+cp "$HERE/../120hz/phx_zc_sync_policy.h" "$P/accel/"
 : > "$P/accel/nvkms-kapi.h"
 
 (cd "$P" && sh build.sh "$SDK")

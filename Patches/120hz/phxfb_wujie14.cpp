@@ -23,6 +23,7 @@
 #include "nvrm_vram_abi.h"
 #include "nvrm_gpuva_abi.h"
 #include "phx_panel_timing.h"
+#include "phx_zc_sync_policy.h"
 #include "phxscale_tables_wujie14.h"
 
 void phxAgdcInstall();   // phxagdc.cpp: the AppleGraphicsDeviceControl that reports this panel (debug.phxagdc)
@@ -82,6 +83,8 @@ static IOMemoryMap *gZcPtMap = nullptr;
 static uint64_t gZcFbPhys = 0, gZcHomeMc0 = 0, gZcPdAddr = 0;
 static bool gZcCtxInited = false;
 static volatile bool gZcGlobalTripped = false;
+static volatile bool gZcPowerDirty = false;   // Issue #3: CTX15 must be re-synced after any display power transition
+static uint32_t zcActiveHeadMaskUnderZcLock();
 static void zcDisableAllHeads();
 
 // The VBL tick. XNU's timer coalescing moves a kernel deadline by up to an eighth of its delay, at most 1 ms, so a
@@ -928,8 +931,10 @@ public:
             backlightWrite(0);   // cut PANEL_BLON first so zcDisable() never flashes stale homeMc
             if (fBlLock) IOLockUnlock(fBlLock);
             const bool wasZc = zcDisable();
+            __atomic_store_n(&gZcPowerDirty, true, __ATOMIC_RELEASE);
             if (wasZc && gWakeDeflash) clearHomeBlack();
         } else {
+            __atomic_store_n(&gZcPowerDirty, true, __ATOMIC_RELEASE);
             bool deferBl = false;
             uint32_t lvl = kBlMax;
             if (fBlLock) IOLockLock(fBlLock);
@@ -997,6 +1002,7 @@ public:
     }
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
+    void systemWillShutdown(IOOptionBits specifier) override;
     IOReturn enableController() override { return kIOReturnSuccess; }
     bool isConsoleDevice() override { return !fBeside; }
     IODeviceMemory *getApertureRange(IOPixelAperture aperture) override {
@@ -1072,9 +1078,37 @@ public:
             IOSleep(1);
         }
     }
+    void zcOtgLockLocked(volatile uint32_t *r) const {
+        const uint32_t lreg = phxzc::phx_zc_otg_lock_reg(fHead);
+        if (!r || !lreg) return;
+        r[lreg] = phxzc::kOtgLockEnMask;
+        for (unsigned i = 0; i < 10; i++) {
+            const uint32_t v = r[lreg];
+            if (v == 0xFFFFFFFFu || (v & phxzc::kOtgLockStatusMask)) break;
+            IODelay(1);
+        }
+    }
+    void zcOtgUnlockLocked(volatile uint32_t *r) const {
+        const uint32_t lreg = phxzc::phx_zc_otg_lock_reg(fHead);
+        if (!r || !lreg) return;
+        r[lreg] = 0u;
+        (void)r[lreg];
+    }
     bool zcInitGlobalLocked(volatile uint32_t *r) {
-        if (gZcCtxInited && (r[kCtx15BaseLo] == (uint32_t)(gZcPdAddr & 0xFFFFFFFFu)) && (r[kCtx15BaseLo] & 1u))
+        const uint64_t startPfn = kZcVaBase >> 12;
+        const uint64_t endPfn   = (kZcVaBase + kZcTotalSlots * kZcSlotBytes - 4096ull) >> 12;
+        const uint32_t expStartLo = (uint32_t)(startPfn & 0xFFFFFFFFu);
+        const uint32_t expEndLo   = (uint32_t)(endPfn & 0xFFFFFFFFu);
+        const bool dirty = __atomic_load_n(&gZcPowerDirty, __ATOMIC_ACQUIRE);
+        if (gZcPtMap && !phxzc::phx_zc_need_global_reinit(
+                gZcCtxInited, dirty,
+                r[kCtx15BaseLo], (uint32_t)(gZcPdAddr & 0xFFFFFFFFu),
+                r[kCtx15StartLo], expStartLo,
+                r[kCtx15EndLo], expEndLo,
+                r[kCtx15Cntl])) {
             return true;
+        }
+        const bool initialBringup = !gZcPtMap || !gZcCtxInited;
         if (!gZcPtMap) {
             uint64_t phys = 0, mc = 0, size = 0;
             if (!carveOut(&phys, &mc, &size) || size < kZcPtOff + kZcPtBytes) {
@@ -1094,19 +1128,22 @@ public:
         }
         uint64_t *pt = (uint64_t *)gZcPtMap->getVirtualAddress();
         const uint64_t safePte = (gZcFbPhys & 0x0000FFFFFFFFF000ull) | kZcPteVramFlags;
-        for (uint64_t i = 0; i < kZcTotalSlots * kZcSlotPages; i++)
-            __builtin_nontemporal_store(safePte, &pt[i]);
+        const uint32_t activeMask = initialBringup ? 0u : zcActiveHeadMaskUnderZcLock();
+        for (uint32_t h = 0; h < kZcMaxHeads; h++) {
+            if (!phxzc::phx_zc_should_wipe_head_ptes(h, initialBringup, activeMask)) continue;
+            uint64_t *hpt = pt + (uint64_t)(h * kZcSlotsPerHead) * kZcSlotPages;
+            for (uint64_t i = 0; i < (uint64_t)kZcSlotsPerHead * kZcSlotPages; i++)
+                __builtin_nontemporal_store(safePte, &hpt[i]);
+        }
         __asm__ __volatile__("sfence" ::: "memory");
 
         r[kFaultCntl] = 1u;
         r[kFaultCntl] = 0u;
 
-        const uint64_t startPfn = kZcVaBase >> 12;
-        const uint64_t endPfn   = (kZcVaBase + kZcTotalSlots * kZcSlotBytes - 4096ull) >> 12;
         r[kCtx15StartHi] = (uint32_t)((startPfn >> 32) & 0xFu);
-        r[kCtx15StartLo] = (uint32_t)(startPfn & 0xFFFFFFFFu);
+        r[kCtx15StartLo] = expStartLo;
         r[kCtx15EndHi]   = (uint32_t)((endPfn >> 32) & 0xFu);
-        r[kCtx15EndLo]   = (uint32_t)(endPfn & 0xFFFFFFFFu);
+        r[kCtx15EndLo]   = expEndLo;
         r[kCtx15Cntl]    = 0u; // depth=0 flat 4 KiB PTE table
         r[kCtx15BaseHi]  = (uint32_t)((gZcPdAddr >> 32) & 0xFFFFFFFFu);
         r[kCtx15BaseLo]  = (uint32_t)(gZcPdAddr & 0xFFFFFFFFu);
@@ -1117,8 +1154,10 @@ public:
             return false;
         }
         gZcCtxInited = true;
-        PFBLOG("zerocopy: DCN_VM_CTX15 global armed (%ux40MiB PT @ 0x%llx, VA 0x%llx)",
-               kZcTotalSlots, gZcFbPhys + kZcPtOff, kZcVaBase);
+        __atomic_store_n(&gZcPowerDirty, false, __ATOMIC_RELEASE);
+        PFBLOG("zerocopy: DCN_VM_CTX15 global %s (%ux40MiB PT @ 0x%llx, VA 0x%llx, activeMask=0x%x)",
+               initialBringup ? "armed" : "re-synced",
+               kZcTotalSlots, gZcFbPhys + kZcPtOff, kZcVaBase, activeMask);
         return true;
     }
     void zcHeadArmLocked(volatile uint32_t *r) {
@@ -1144,10 +1183,14 @@ public:
                     ? ((fXCur >= 0 && fXMc) ? fXMc : gZcHomeMc0)
                     : (gZcHomeMc0 + headVramOff(fHead));
                 const uint32_t homePitch = (!fHead && fXCur >= 0) ? (kXPitch[fXCur] - 1u) : ((fRowBytes / 4u) - 1u);
+                // Atomic VMID=0 + homeMc latch under OTG_MASTER_UPDATE_LOCK (Issue #3: prevents torn
+                // VMID=15+homeMc FAULT_ADDR=0x0_08000000 or VMID=0+highVA white screen).
+                zcOtgLockLocked(r);
                 r[hubpReg(kPitch)]   = homePitch;
                 r[hubpReg(kVmidSet)] = 0u;
                 r[hubpReg(kAddrHi)]  = (uint32_t)((homeMc >> 32) & 0xFFFFu);
                 r[hubpReg(kAddr)]    = (uint32_t)(homeMc & 0xFFFFFFFFu);
+                zcOtgUnlockLocked(r);
                 zcWaitVmid0Locked(r);
             }
             fZcActive = false;
@@ -1387,13 +1430,15 @@ public:
             }
         }
 
-        // 3. Atomic HUBPn flip (pitch -> VMID=15 -> ADDR_HI -> ADDR_LO)
+        // 3. Atomic HUBPn flip under OTG_MASTER_UPDATE_LOCK (pitch -> VMID=15 -> ADDR_HI -> ADDR_LO)
         const uint64_t va = kZcVaBase + (uint64_t)(fHead * kZcSlotsPerHead + (unsigned)slot) * kZcSlotBytes;
         const uint32_t pitchReg = (f->pitch / 4u) - 1u;
+        zcOtgLockLocked(r);
         if (pitchReg != fZcLastPitch) { r[hubpReg(kPitch)] = pitchReg; fZcLastPitch = pitchReg; }
         r[hubpReg(kVmidSet)] = 15u;
         r[hubpReg(kAddrHi)]  = (uint32_t)((va >> 32) & 0xFFFFu);
         r[hubpReg(kAddr)]    = (uint32_t)(va & 0xFFFFFFFFu);
+        zcOtgUnlockLocked(r);
         fZcActive = true;
         fZcLastVa = va;
         bool needRevealKick = false;
@@ -1430,10 +1475,12 @@ public:
                     ? ((fXCur >= 0 && fXMc) ? fXMc : gZcHomeMc0)
                     : (gZcHomeMc0 + headVramOff(fHead));
                 const uint32_t homePitch = (!fHead && fXCur >= 0) ? (kXPitch[fXCur] - 1u) : ((fRowBytes / 4u) - 1u);
+                zcOtgLockLocked(r);
                 r[hubpReg(kPitch)]   = homePitch;
                 r[hubpReg(kVmidSet)] = 0u;
                 r[hubpReg(kAddrHi)]  = (uint32_t)((homeMc >> 32) & 0xFFFFu);
                 r[hubpReg(kAddr)]    = (uint32_t)(homeMc & 0xFFFFFFFFu);
+                zcOtgUnlockLocked(r);
             }
             fZcActive = false;
             fZcLastPitch = 0;
@@ -1441,6 +1488,7 @@ public:
         IOLockUnlock(gZcLock);
         if (!fHead && fXLock) IOLockUnlock(fXLock);
     }
+    bool isZcActiveLocked() const { return fZcActive; }
     bool zcDisable() {
         if (!gZcLock) return false;
         if (!fHead && fXLock) IOLockLock(fXLock);
@@ -1936,6 +1984,16 @@ static bool gFbSelfHead2() { return gFbSelf[2] != nullptr; }
 static bool gFbSelfHead3() { return gFbSelf[3] != nullptr; }
 static void phxFb1Install();
 
+static uint32_t zcActiveHeadMaskUnderZcLock()
+{
+    uint32_t mask = 0u;
+    for (unsigned h = 0; h < kZcMaxHeads; h++) {
+        if (gFbSelf[h] && gFbSelf[h]->isZcActiveLocked())
+            mask |= (1u << h);
+    }
+    return mask;
+}
+
 static void zcDisableAllHeads()
 {
     for (int h = (int)kZcMaxHeads - 1; h >= 0; h--)
@@ -2397,6 +2455,21 @@ bool PhxAMDFB::start(IOService *provider)
         if (!s) { PFBLOG("head %u would not start", h); break; }
     }
     return true;
+}
+
+void PhxAMDFB::systemWillShutdown(IOOptionBits specifier)
+{
+    // Panel stays white through power-off if the last zero-copy surface is still scanned while the
+    // system halts (22:40:18 shutdown log: two zc flips right at CGXShutdownDisplays). Cut the
+    // backlight first, then return every head home / disarm VMID15 so the panel is dark before power is cut.
+    if (!fHead) {
+        PFBLOG("shutdown: blanking panel and draining zero-copy (specifier 0x%x)", (unsigned)specifier);
+        if (fBlLock) IOLockLock(fBlLock);
+        backlightWrite(0);
+        if (fBlLock) IOLockUnlock(fBlLock);
+        zcDisableAllHeads();
+    }
+    IOService::systemWillShutdown(specifier);
 }
 
 void PhxAMDFB::stop(IOService *provider)

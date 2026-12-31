@@ -428,13 +428,21 @@ final class VcnMonitor {
 final class StaleDriverScanner {
     private var lastScanTime: Double = 0
     private var cachedStale: [String] = []
+    private let bornAt = Date().timeIntervalSinceReferenceDate
 
     func scan(force: Bool) -> [String] {
         let now = Date().timeIntervalSinceReferenceDate
-        if !force && (now - lastScanTime) < 30.0 {
+        if !force && ((now - lastScanTime) < 60.0 || (now - bornAt) < 20.0) {
             return cachedStale
         }
         lastScanTime = now
+        // A stale mapping can only exist while an old bundle copy sits next to the live one; without it every
+        // pgrep/lsof spawn below would be wasted work (they used to run every 30 s and at login).
+        let bundles = (try? FileManager.default.contentsOfDirectory(atPath: "/Library/GPUBundles")) ?? []
+        guard bundles.contains(where: { $0.hasPrefix("NVMTLDriver.bundle.old.") }) else {
+            cachedStale = []
+            return []
+        }
         let targets = ["com.apple.WebKit.GPU", "VTDecoderXPCService", "VTEncoderXPCService", "iconservicesagent"]
         var found: [String] = []
         for name in targets {
@@ -487,7 +495,7 @@ struct HealthReport {
     var summary: String
 }
 
-func evaluateHealth(_ t: Telemetry) -> HealthReport {
+func evaluateHealth(_ t: Telemetry, awdlMode: String = "on") -> HealthReport {
     var items: [HealthCheckItem] = []
 
     // 1. Metal driver + stale process consistency
@@ -503,7 +511,7 @@ func evaluateHealth(_ t: Telemetry) -> HealthReport {
 
     // 2. VCN 4.0.2 VideoToolbox HW Decode/Encode
     if t.vcnUp == 0 {
-        items.append(HealthCheckItem(level: .error, text: "🔴 视频硬解 (VCN)：硬件引擎未拉起（点下方一键修复）"))
+        items.append(HealthCheckItem(level: .error, text: "🔴 视频硬解 (VCN)：未拉起（热修无效，需关机等 10 秒再开机）"))
     } else if !t.vcnBundleInstalled || !t.vcnAv1BundleInstalled {
         items.append(HealthCheckItem(level: .error, text: "🔴 视频硬解 (VCN)：插件包缺失（PhxVADriver/PhxAV1）"))
     } else if t.vcnStuck > 0 {
@@ -549,7 +557,6 @@ func evaluateHealth(_ t: Telemetry) -> HealthReport {
     }
 
     // 6. Wi-Fi & AirDrop（星耀14 255 未启用 PhxS0ix 睡眠，故不纳入体检）
-    let awdlMode = ControlBridge.read("awdl") ?? "on"
     if !t.wifiUp {
         items.append(HealthCheckItem(level: .warn, text: "🟡 网络与隔空投送：Wi-Fi (en0) 未开启"))
     } else if !t.awdlUp && awdlMode != "off" {
@@ -576,6 +583,13 @@ func evaluateHealth(_ t: Telemetry) -> HealthReport {
     }
     return HealthReport(items: items, worstLevel: worst, issueCount: issues, summary: summary)
 }
+
+// Slow-changing sources (battery IORegistry walk, display mode list) are cached for a few seconds so the 1–2 s UI
+// refresh does not repeat them every tick. collectTelemetry() runs on a single serial queue, so no locking is needed.
+private var gBattCache = Telemetry()
+private var gBattCacheAt: Double = 0
+private var gDispCache = Telemetry()
+private var gDispCacheAt: Double = 0
 
 func collectTelemetry(vcnMonitor: VcnMonitor, staleScanner: StaleDriverScanner, forceStaleScan: Bool) -> Telemetry {
     var t = Telemetry()
@@ -678,11 +692,74 @@ func collectTelemetry(vcnMonitor: VcnMonitor, staleScanner: StaleDriverScanner, 
     t.cppcEpp = sysctlInt("debug.phx_cppc_epp") ?? -1
     t.cppcBoost = sysctlInt("debug.phx_cppc_boost") ?? 1
 
-    readBattery(into: &t)
+    let nowT = CFAbsoluteTimeGetCurrent()
+    if nowT - gBattCacheAt > 5.0 {
+        var b = Telemetry()
+        readBattery(into: &b)
+        gBattCache.battPresent = b.battPresent
+        gBattCache.battPct = b.battPct
+        gBattCache.battSysPct = b.battSysPct
+        gBattCache.battExternal = b.battExternal
+        gBattCache.battCharging = b.battCharging
+        gBattCache.battWatts = b.battWatts
+        gBattCache.battTimeRemMin = b.battTimeRemMin
+        gBattCacheAt = nowT
+    }
+    t.battPresent = gBattCache.battPresent
+    t.battPct = gBattCache.battPct
+    t.battSysPct = gBattCache.battSysPct
+    t.battExternal = gBattCache.battExternal
+    t.battCharging = gBattCache.battCharging
+    t.battWatts = gBattCache.battWatts
+    t.battTimeRemMin = gBattCache.battTimeRemMin
+    if nowT - gDispCacheAt > 5.0 {
+        var d = Telemetry()
+        readDisplay(into: &d)
+        gDispCache.displayWidth = d.displayWidth
+        gDispCache.displayHeight = d.displayHeight
+        gDispCache.displayPixelW = d.displayPixelW
+        gDispCache.displayPixelH = d.displayPixelH
+        gDispCache.displayHz = d.displayHz
+        gDispCacheAt = nowT
+    }
+    t.displayWidth = gDispCache.displayWidth
+    t.displayHeight = gDispCache.displayHeight
+    t.displayPixelW = gDispCache.displayPixelW
+    t.displayPixelH = gDispCache.displayPixelH
+    t.displayHz = gDispCache.displayHz
     t.wifiUp = isInterfaceUp("en0")
     t.awdlUp = isInterfaceUp("awdl0")
-    readDisplay(into: &t)
     return t
+}
+
+// Everything the main thread needs for one UI refresh, assembled off-main: the 2 s timer used to evaluate the health
+// report (and read control-bridge files) on the main thread every tick.
+struct BarSnapshot {
+    var telemetry: Telemetry
+    var health: HealthReport
+    var ctlCppcMode: String
+    var ctlGpuCap: String
+    var ctlRepairStatus: String
+    var ctlPowerTier: String
+    var ctlPowerTierActive: String
+    var launchAgentPresent: Bool
+}
+
+func collectBarSnapshot(vcnMonitor: VcnMonitor, staleScanner: StaleDriverScanner, forceStaleScan: Bool,
+                        launchAgentPath: String) -> BarSnapshot {
+    let t = collectTelemetry(vcnMonitor: vcnMonitor, staleScanner: staleScanner, forceStaleScan: forceStaleScan)
+    let awdlMode = ControlBridge.read("awdl") ?? "on"
+    let health = evaluateHealth(t, awdlMode: awdlMode)
+    return BarSnapshot(
+        telemetry: t,
+        health: health,
+        ctlCppcMode: ControlBridge.read("cppc-mode") ?? "auto",
+        ctlGpuCap: ControlBridge.read("gpu-cap") ?? "eco",
+        ctlRepairStatus: ControlBridge.read("repair-status") ?? "",
+        ctlPowerTier: ControlBridge.read("power-tier") ?? "15",
+        ctlPowerTierActive: ControlBridge.read("power-tier-active") ?? "",
+        launchAgentPresent: FileManager.default.fileExists(atPath: launchAgentPath)
+    )
 }
 
 // 星耀14 255：PhxAccel 在 start() 内把 OTG0 V_TOTAL 固定为 1920（硬件 120 Hz），
@@ -1089,7 +1166,8 @@ final class TelemetryCardView: NSView {
     }
 
     func update(with t: Telemetry) {
-        let apuW = Double(t.apuMw > 0 ? t.apuMw : t.socketMw) / 1000.0
+        let instW = Double(t.apuMw > 0 ? t.apuMw : t.socketMw) / 1000.0
+        let apuW = Double(t.socketMwAvg > 0 ? t.socketMwAvg : t.socketMw) / 1000.0
         let coreW = Double(t.coreMwAvg) / 1000.0
         let socW = Double(t.socMw) / 1000.0
         let tempC = t.gfxTempC > 0 ? t.gfxTempC : t.socTempC
@@ -1108,7 +1186,7 @@ final class TelemetryCardView: NSView {
                                            zcBadge,
                                            totalErrs)
 
-        gridLabels[0][1].stringValue = String(format: "%.1fW  (核 %.1fW · SoC %.1fW)", apuW, coreW, socW)
+        gridLabels[0][1].stringValue = String(format: "%.1fW 均 (瞬%.1f · 核%.1f · SoC%.1f)", apuW, instW, coreW, socW)
         gridLabels[1][1].stringValue = String(format: "%d MHz (%d%%) · %.0f°C", t.gfxClk, t.gfxBusy, tempC)
 
         // Row 2: Live VCN 4.0.2 Hardware Decode/Encode Monitor
@@ -1216,6 +1294,10 @@ enum TitleStyle: Int {
     case powerAndVcn = 5
 }
 
+enum PowerState: String {
+    case quiet, thermal, game, video, perf, active
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let menu = NSMenu()
@@ -1229,6 +1311,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var currentInterval: TimeInterval = 2.0
     private var menuIsOpen = false
     private var latest = Telemetry()
+    // Latest values computed off-main (health report + control-bridge mirror); the main thread only renders them.
+    private var latestHealth: HealthReport?
+    private var latestCtlCppc = "auto"
+    private var latestCtlGpuCap = "eco"
+    private var latestCtlRepair = ""
+    private var latestCtlPowerTier = "15"
+    private var latestCtlPowerTierActive = ""
+    private var latestLaunchAgent = true
+    private var powerTierItems: [String: NSMenuItem] = [:]
+    /// User-selected watt wall (10/15/28). Scheduler may temporarily drop to 10W while quiet/thermal.
+    private var manualPowerTier: String {
+        get {
+            let v = UserDefaults.standard.string(forKey: "powerTierV1") ?? "15"
+            return ["10", "15", "28"].contains(v) ? v : "15"
+        }
+        set {
+            let v = ["10", "15", "28"].contains(newValue) ? newValue : "15"
+            UserDefaults.standard.set(v, forKey: "powerTierV1")
+        }
+    }
+    private var lastBarTitle = ""
 
     // Health monitor & one-click repair items
     private var healthParentItem: NSMenuItem!
@@ -1242,6 +1345,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var cppcItems: [String: NSMenuItem] = [:]
     private var boostItem: NSMenuItem!
+    private var cpuHintItem: NSMenuItem!
+    private var powerWallItem: NSMenuItem!
+
+    // MARK: - Power Scheduler (OS-style: QoS/EPP P-states + boost + GPU DPM + C-states + thermal)
+    private var schedulerStatusItem: NSMenuItem!
+    private var schedulerToggleItem: NSMenuItem!
+    private var dpmInstallItem: NSMenuItem!
+    private let dpmV2Script = "/Users/mike/RaccoonWork/handoff-2026-12-28/repo-update/Patches/sched-b79/apply_dpm_v2.sh"
+    private var schedState: PowerState = .active
+    private var schedPending: PowerState = .active
+    private var schedPendingCount = 0
+    private var schedThermalLatched = false
+    private var schedLastCpuTicks: [Double] = []
+    private var schedLastAppliedKey = ""
+    private var schedLastFullscreenCheck = Date.distantPast
+    private var schedCachedFullscreen = false
+    private var schedWakeTimer: Timer?
+    private var schedQuickLast: (busy: Double, total: Double)?
+    private var schedMediaPrev: [pid_t: UInt64] = [:]
+    private var schedMediaAt: Double = 0
+    private var schedMediaCpu: Double = 0
+    private var schedMediaBusy = false
+    private var schedAudioBusy = false
+    private var schedAudioChecking = false
+    private var schedTickCount = 0
+    private var schedLowStreak = 0
+    private var schedEnabled: Bool {
+        get {
+            if UserDefaults.standard.object(forKey: "autoSchedulerV2") == nil { return true }
+            return UserDefaults.standard.bool(forKey: "autoSchedulerV2")
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "autoSchedulerV2") }
+    }
+    /// User-chosen base profile; scheduler modulates around it (quiet/thermal still override).
+    private var schedBase: String {
+        get {
+            let v = UserDefaults.standard.string(forKey: "schedBaseProfileV1") ?? "balanced"
+            return ["eco", "balanced", "perf"].contains(v) ? v : "balanced"
+        }
+        set { UserDefaults.standard.set(newValue, forKey: "schedBaseProfileV1") }
+    }
 
     private var gfxoffItem: NSMenuItem!
     private var gpuCapItems: [String: NSMenuItem] = [:]
@@ -1289,12 +1433,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.updateCheckmarks()
         }
 
+        ensureSchedulerBaseline()
+        migrateDefaultGpuPolicyOnce()
         buildMenu()
         menu.delegate = self
         statusItem.menu = menu
 
         refreshNow()
         rescheduleTimer(interval: 2.0)
+        // Fast wake: leave quiet within ~0.3 s of the first HID input / VCN activity (daemon applies the rest).
+        let wt = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in self?.schedFastWake() }
+        RunLoop.main.add(wt, forMode: .common)
+        schedWakeTimer = wt
+    }
+
+    // 2026-12-28：实测 GPU 常驻 2.6 GHz（SMU 读数 GfxActivity=99%，GFXOFF 不再重新允许）时整机 25–30W 封装功耗
+    // 被核显吃掉大半，CPU 静置后首次单线程只跑到 1.3–1.9 GHz，导致控制中心面板 0.5 s 才弹出、dock.helper 菜单
+    // 136 ms 才出现、快捷键 HUD 首帧晚出；把核显封顶到 1200 MHz（eco）后同条件单线程 3.9 GHz。旧默认值是
+    // "auto"（插电→2700 MHz 满血），因此把仍停留在旧默认的用户一次性迁移到 eco；之后用户在菜单里手选的值
+    // 不会再被覆盖。
+    private func migrateDefaultGpuPolicyOnce() {
+        let key = "gpuEcoDefaultV3"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        let cur = ControlBridge.read("gpu-cap") ?? ""
+        if cur.isEmpty || cur == "auto" {
+            ControlBridge.write("gpu-cap", "eco")
+        }
     }
 
     private func rescheduleTimer(interval: TimeInterval) {
@@ -1334,11 +1499,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         healthSub.addItem(repairStatusItem)
         healthSub.addItem(.separator())
 
-        let repairAllItem = NSMenuItem(title: "🔧 一键修复所有异常（免输密码）", action: #selector(repairAll), keyEquivalent: "")
+        let repairAllItem = NSMenuItem(title: "🔧 一键修复可热修项（VCN 未拉起/卡死需关机重开）", action: #selector(repairAll), keyEquivalent: "")
         repairAllItem.target = self
         healthSub.addItem(repairAllItem)
 
-        let repairVcnItem = NSMenuItem(title: "🔄 刷新 Safari 硬解与视频解码进程（不关网页）", action: #selector(repairVideoHelpers), keyEquivalent: "")
+        let repairVcnItem = NSMenuItem(title: "🔄 重启视频解码进程（仅 VCN 已拉起时有效）", action: #selector(repairVideoHelpers), keyEquivalent: "")
         repairVcnItem.target = self
         healthSub.addItem(repairVcnItem)
 
@@ -1361,33 +1526,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         // 2. Quick Presets
-        let presetHeader = NSMenuItem(title: "一键场景切换（免输密码）", action: nil, keyEquivalent: "")
+        let presetHeader = NSMenuItem(title: "🔋 快速预设（CPU 响应 + 核显限频 · 免输密码）", action: nil, keyEquivalent: "")
         presetHeader.isEnabled = false
         menu.addItem(presetHeader)
 
-        presetEcoItem = NSMenuItem(title: "🍃 超级续航（省电EPP + 关睿频 + 800MHz 核显）", action: #selector(applyPresetEco), keyEquivalent: "")
+        presetEcoItem = NSMenuItem(title: "🔇 省电响应（EPP 255 + 关睿频）", action: #selector(applyPresetEco), keyEquivalent: "")
         presetEcoItem.target = self
         menu.addItem(presetEcoItem)
 
-        presetBalItem = NSMenuItem(title: "⚖️ 智能均衡（自动EPP + 原厂核显 + GFXOFF）", action: #selector(applyPresetBalanced), keyEquivalent: "")
+        presetBalItem = NSMenuItem(title: "⚖️ 均衡（自动 EPP + 睿频 · 推荐）", action: #selector(applyPresetBalanced), keyEquivalent: "")
         presetBalItem.target = self
         menu.addItem(presetBalItem)
 
-        presetPerfItem = NSMenuItem(title: "🚀 满血性能（性能EPP 0 + 睿频 + 满血核显）", action: #selector(applyPresetPerf), keyEquivalent: "")
+        presetPerfItem = NSMenuItem(title: "🚀 满血性能（EPP 0 + 睿频）", action: #selector(applyPresetPerf), keyEquivalent: "")
         presetPerfItem.target = self
         menu.addItem(presetPerfItem)
+
+        powerWallItem = NSMenuItem(title: "🔌 功耗墙（软件三档）：读取中…", action: #selector(showPowerWallHelp), keyEquivalent: "")
+        powerWallItem.target = self
+        menu.addItem(powerWallItem)
+
+        let tierHeader = NSMenuItem(title: "⚡ 功耗墙档位（菜单即点即切 · 10W / 15W / 28W · 免重启）", action: nil, keyEquivalent: "")
+        tierHeader.isEnabled = false
+        menu.addItem(tierHeader)
+        let tierDefs: [(String, String)] = [
+            ("10", "🐢 10W 超静音（整机≈10W · 最凉）"),
+            ("15", "⚖️ 15W 平衡（推荐 · 整机≈15W）"),
+            ("28", "🚀 28W 性能（短时峰值≈42W · 较热）")
+        ]
+        for (key, title) in tierDefs {
+            let it = NSMenuItem(title: title, action: #selector(selectPowerTier(_:)), keyEquivalent: "")
+            it.target = self
+            it.representedObject = key
+            menu.addItem(it)
+            powerTierItems[key] = it
+        }
+
+        let powerNoteItem = NSMenuItem(title: "实测：调频/EPP 只改响应和加速；持续发热由功耗墙三档决定（EPP/睿频不再背锅）", action: nil, keyEquivalent: "")
+        powerNoteItem.isEnabled = false
+        menu.addItem(powerNoteItem)
+
+        schedulerStatusItem = NSMenuItem(title: "🤖 智能调度：初始化…", action: #selector(toggleAutoScheduler), keyEquivalent: "")
+        schedulerStatusItem.target = self
+        menu.addItem(schedulerStatusItem)
+
+        dpmInstallItem = NSMenuItem(title: "⚡ 启用动态 GPU 调频 + 修复送显零拷贝（一次管理员授权）", action: #selector(installDpmV2), keyEquivalent: "")
+        dpmInstallItem.target = self
+        menu.addItem(dpmInstallItem)
 
         menu.addItem(.separator())
 
         // 3. CPU CPPC Submenu
         let cpuSub = NSMenu()
         let cpuModes: [(String, String)] = [
-            ("auto", "自动切换（插电 128 / 电池 208）"),
-            ("epp 0", "极致性能（EPP 0）"),
-            ("epp 128", "均衡性能（EPP 128）"),
-            ("epp 192", "节能省电（EPP 192）"),
-            ("epp 224", "深度省电（EPP 224）"),
-            ("epp 255", "超级续航（EPP 255）"),
+            ("auto", "自动（插电 128 / 电池 208）"),
+            ("epp 0", "性能优先 · EPP 0（响应最快）"),
+            ("epp 128", "均衡 · EPP 128"),
+            ("epp 192", "省电 · EPP 192"),
+            ("epp 224", "深度省电 · EPP 224"),
+            ("epp 255", "最大能效 · EPP 255（轻载更安静，满载功耗不变）"),
         ]
         for (key, title) in cpuModes {
             let item = NSMenuItem(title: title, action: #selector(selectCppcMode(_:)), keyEquivalent: "")
@@ -1397,26 +1594,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cppcItems[key] = item
         }
         cpuSub.addItem(.separator())
-        boostItem = NSMenuItem(title: "允许 CPU 睿频（Core Performance Boost）", action: #selector(toggleBoost), keyEquivalent: "")
+        boostItem = NSMenuItem(title: "允许 CPU 睿频（关 ≈ 单核峰值 3.8GHz；满载功耗不变）", action: #selector(toggleBoost), keyEquivalent: "")
         boostItem.target = self
         cpuSub.addItem(boostItem)
+        cpuSub.addItem(.separator())
+        cpuHintItem = NSMenuItem(title: "提示：EPP/睿频只影响轻载升降频；满载功耗墙由 DPTC 决定（Fn+X 切 15W/28W）", action: nil, keyEquivalent: "")
+        cpuHintItem.isEnabled = false
+        cpuSub.addItem(cpuHintItem)
 
-        let cpuParent = NSMenuItem(title: "CPU 调频（AMD CPPC）", action: nil, keyEquivalent: "")
+        let cpuParent = NSMenuItem(title: "CPU EPP / 睿频（响应偏好 · 不是功耗上限）", action: nil, keyEquivalent: "")
         cpuParent.submenu = cpuSub
         menu.addItem(cpuParent)
 
         // 4. GPU Power Submenu
         let gpuSub = NSMenu()
-        gfxoffItem = NSMenuItem(title: "GFXOFF 空闲断电 + 时钟门控", action: #selector(toggleGfxoff), keyEquivalent: "")
+        gfxoffItem = NSMenuItem(title: "GFXOFF 空闲断电 + 时钟门控（120Hz 桌面常忙，通常不进入）", action: #selector(toggleGfxoff), keyEquivalent: "")
         gfxoffItem.target = self
         gpuSub.addItem(gfxoffItem)
         gpuSub.addItem(.separator())
 
         let gpuCaps: [(String, String)] = [
-            ("auto", "原厂自动（800–2700 MHz，推荐）"),
-            ("eco", "动态省电封顶（≤ 1200 MHz）"),
-            ("silent", "静音续航锁定（800 MHz）"),
-            ("max", "解除封顶（满血 2700 MHz）"),
+            ("eco", "推荐 · 核显 ≤ 1200MHz（桌面/视频，CPU 满频响应快）"),
+            ("auto", "随电源（电池 ≤1200 / 插电 2700 满血，插电抢 CPU 功耗）"),
+            ("silent", "核显 800 MHz（实测生效）"),
+            ("max", "解除封顶（最高 2700 MHz，仅 3D/游戏）"),
         ]
         for (key, title) in gpuCaps {
             let item = NSMenuItem(title: title, action: #selector(selectGpuCap(_:)), keyEquivalent: "")
@@ -1425,7 +1626,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             gpuSub.addItem(item)
             gpuCapItems[key] = item
         }
-        let gpuParent = NSMenuItem(title: "780M 核显电源与频率", action: nil, keyEquivalent: "")
+        let gpuHint = NSMenuItem(title: "提示：核显常驻 2.6GHz 会占掉大半封装功耗，CPU 冷启动只剩 ~1.3GHz；桌面选推荐档即可", action: nil, keyEquivalent: "")
+        gpuHint.isEnabled = false
+        gpuSub.addItem(.separator())
+        gpuSub.addItem(gpuHint)
+        let gpuParent = NSMenuItem(title: "780M 核显频率上限（实测生效 · 省 2–5W）", action: nil, keyEquivalent: "")
         gpuParent.submenu = gpuSub
         menu.addItem(gpuParent)
 
@@ -1466,8 +1671,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         vcnSub.addItem(.separator())
 
         let vcnModes: [(String, String)] = [
-            ("full", "🎬 完整启用（H.264 / HEVC 8&10b / VP9 硬解+编）"),
-            ("decode", "📺 仅启用硬解（关闭硬编）"),
+            ("full", "🎬 完整启用（硬解+硬编；并发会卡死 VCN，不推荐）"),
+            ("decode", "📺 仅硬解（推荐 · 关闭硬编，防并发卡死）"),
             ("off", "⏸ 暂停硬件编解码（临时退回软解）"),
         ]
         for (key, title) in vcnModes {
@@ -1514,6 +1719,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         vcnHudTopItem.target = self
         menu.addItem(vcnHudTopItem)
 
+        schedulerToggleItem = NSMenuItem(title: "🤖 自动调度开关（自动：静置/视频/重载/全屏/温控）", action: #selector(toggleAutoScheduler), keyEquivalent: "")
+        schedulerToggleItem.target = self
+        menu.addItem(schedulerToggleItem)
+
         loginItem = NSMenuItem(title: "开机自动启动 星耀14Bar", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
         menu.addItem(loginItem)
@@ -1530,19 +1739,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         telemetryInFlight = true
         let mon = self.vcnMonitor
         let scanner = self.staleScanner
+        let agentPath = self.launchAgentPath
         telemetryQueue.async { [weak self] in
-            let snap = collectTelemetry(vcnMonitor: mon, staleScanner: scanner, forceStaleScan: forceMenuUpdate)
+            let snap = collectBarSnapshot(vcnMonitor: mon, staleScanner: scanner, forceStaleScan: forceMenuUpdate,
+                                          launchAgentPath: agentPath)
             let hist = mon.history
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.telemetryInFlight = false
-                self.latest = snap
+                self.latest = snap.telemetry
+                self.latestHealth = snap.health
+                self.latestCtlCppc = snap.ctlCppcMode
+                self.latestCtlGpuCap = snap.ctlGpuCap
+                self.latestCtlRepair = snap.ctlRepairStatus
+                self.latestCtlPowerTier = snap.ctlPowerTier
+                self.latestCtlPowerTierActive = snap.ctlPowerTierActive
+                self.latestLaunchAgent = snap.launchAgentPresent
+                self.schedulerTick()
                 self.updateStatusBarTitle()
                 if self.vcnHud.isVisible {
-                    self.vcnHud.update(with: snap, history: hist)
+                    self.vcnHud.update(with: snap.telemetry, history: hist)
                 }
                 if self.menuIsOpen || forceMenuUpdate {
-                    self.cardView.update(with: snap)
+                    self.cardView.update(with: snap.telemetry)
                     self.updateCheckmarks()
                 }
             }
@@ -1551,66 +1770,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateStatusBarTitle() {
         guard let btn = statusItem.button else { return }
-        let apuW = Double(latest.apuMw > 0 ? latest.apuMw : latest.socketMw) / 1000.0
+        let apuW = Double(latest.socketMwAvg > 0 ? latest.socketMwAvg : latest.socketMw) / 1000.0
         let liveW = (!latest.battExternal && abs(latest.battWatts) >= 0.5) ? abs(latest.battWatts) : apuW
         let tempC = Int(round(latest.gfxTempC > 0 ? latest.gfxTempC : latest.socTempC))
         let chgTag = latest.battCharging ? "⚡" : ""
         let vcnBadge = (showVcnBadge && latest.vcnActive) ? " 🎬" : ""
-        let health = evaluateHealth(latest)
-        let warnBadge = (health.worstLevel == .ok) ? "" : " ⚠️"
+        let warnBadge = ((latestHealth?.worstLevel ?? .ok) == .ok) ? "" : " ⚠️"
 
+        var newTitle: String
         switch titleStyle {
         case .powerAndBattery:
-            btn.imagePosition = .imageLeading
-            btn.title = String(format: " %.1fW %@%d%%%@%@", liveW, chgTag, latest.battPct, vcnBadge, warnBadge)
+            newTitle = String(format: " %.1fW %@%d%%%@%@", liveW, chgTag, latest.battPct, vcnBadge, warnBadge)
         case .powerAndVcn:
-            btn.imagePosition = .imageLeading
             if latest.vcnActive {
                 let cTag = latest.vcnMeta.codec.isEmpty ? "" : "\(latest.vcnMeta.codec) "
-                btn.title = String(format: " %.1fW 🎬%@%.0ff%@", liveW, cTag, latest.vcnRateFps, warnBadge)
+                newTitle = String(format: " %.1fW 🎬%@%.0ff%@", liveW, cTag, latest.vcnRateFps, warnBadge)
             } else {
-                btn.title = String(format: " %.1fW VCN待机%@", liveW, warnBadge)
+                newTitle = String(format: " %.1fW VCN待机%@", liveW, warnBadge)
             }
         case .powerAndTemp:
-            btn.imagePosition = .imageLeading
-            btn.title = String(format: " %.1fW %d°%@%@", liveW, tempC, vcnBadge, warnBadge)
+            newTitle = String(format: " %.1fW %d°%@%@", liveW, tempC, vcnBadge, warnBadge)
         case .powerAndGpu:
-            btn.imagePosition = .imageLeading
-            btn.title = String(format: " %.1fW %dM%@%@", liveW, latest.gfxClk, vcnBadge, warnBadge)
+            newTitle = String(format: " %.1fW %dM%@%@", liveW, latest.gfxClk, vcnBadge, warnBadge)
         case .powerOnly:
-            btn.imagePosition = .imageLeading
-            btn.title = String(format: " %.1fW%@%@", liveW, vcnBadge, warnBadge)
+            newTitle = String(format: " %.1fW%@%@", liveW, vcnBadge, warnBadge)
         case .iconOnly:
-            btn.imagePosition = warnBadge.isEmpty ? .imageOnly : .imageLeading
-            btn.title = warnBadge
+            newTitle = warnBadge
+        }
+        let newPos: NSControl.ImagePosition = (titleStyle == .iconOnly && warnBadge.isEmpty) ? .imageOnly : .imageLeading
+        if newPos != btn.imagePosition { btn.imagePosition = newPos }
+        // Setting the same title still relayouts the status item; the wattage only changes by ±0.1 W, so skip
+        // identical strings (and when only the icon style is active).
+        if newTitle != lastBarTitle || titleStyle == .iconOnly {
+            btn.title = newTitle
+            lastBarTitle = newTitle
         }
     }
 
     private func updateCheckmarks() {
-        let health = evaluateHealth(latest)
+        let health = latestHealth ?? evaluateHealth(latest)
         healthParentItem.title = health.summary
         for (idx, item) in healthCheckItems.enumerated() {
             if idx < health.items.count {
-                item.title = health.items[idx].text
-                item.isHidden = false
-            } else {
+                if item.title != health.items[idx].text { item.title = health.items[idx].text }
+                if item.isHidden { item.isHidden = false }
+            } else if !item.isHidden {
                 item.isHidden = true
             }
         }
-        if let rs = ControlBridge.read("repair-status"), !rs.isEmpty {
-            repairStatusItem.title = "上次修复：\(rs)"
-            repairStatusItem.isHidden = false
-        } else {
+        if !latestCtlRepair.isEmpty {
+            var txt = "上次修复：\(latestCtlRepair)"
+            if latest.vcnUp == 0 && (latestCtlRepair.contains("repair-all") || latestCtlRepair.contains("repair-vcn")) {
+                txt = "上次修复：✗ 未生效 — VCN 仍未拉起，需关机等 10 秒再开机"
+            }
+            if repairStatusItem.title != txt { repairStatusItem.title = txt }
+            if repairStatusItem.isHidden { repairStatusItem.isHidden = false }
+        } else if !repairStatusItem.isHidden {
             repairStatusItem.isHidden = true
         }
-        let curCppcMode = ControlBridge.read("cppc-mode") ?? "auto"
+        let curCppcMode = latestCtlCppc
         for (k, item) in cppcItems {
             item.state = (k == curCppcMode) ? .on : .off
         }
         boostItem.state = (latest.cppcBoost == 1) ? .on : .off
         gfxoffItem.state = (latest.gfxoffEnabled == 1) ? .on : .off
 
-        let curGpuCap = ControlBridge.read("gpu-cap") ?? "auto"
+        let curGpuCap = latestCtlGpuCap
         for (k, item) in gpuCapItems {
             item.state = (k == curGpuCap) ? .on : .off
         }
@@ -1662,20 +1887,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             curVcnMode = "full"
         }
         for (k, item) in vcnItems {
-            item.isEnabled = (latest.vcnUp == 1 && latest.vcnBundleInstalled)
+            item.isEnabled = latest.vcnBundleInstalled
             item.state = (latest.vcnUp == 1 && latest.vcnBundleInstalled && k == curVcnMode) ? .on : .off
         }
 
-        // Preset checkmarks（刷新率固定 120Hz，不参与预设判定）
-        presetEcoItem.state = (curCppcMode == "epp 224" || curCppcMode == "epp 255") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
-        presetBalItem.state = (curCppcMode == "auto") && latest.cppcBoost == 1 && curGpuCap == "auto" && latest.gfxoffEnabled == 1 ? .on : .off
-        presetPerfItem.state = (curCppcMode == "epp 0") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
+        // Preset checkmarks（GPU 由动态 DPM 管，仅按 CPU 底档判定）
+        let activeBase: String
+        if schedEnabled {
+            activeBase = schedBase
+        } else if curCppcMode == "epp 255" && latest.cppcBoost == 0 {
+            activeBase = "eco"
+        } else if curCppcMode == "epp 0" || curCppcMode == "epp 32" {
+            activeBase = "perf"
+        } else {
+            activeBase = "balanced"
+        }
+        presetEcoItem.state = activeBase == "eco" ? .on : .off
+
+        // 软件功耗墙三档（RSMU）：勾选按用户选择；状态行显示守护进程实际生效档位（安静/温控时调度器可能临时降到 10W）
+        let selTier = manualPowerTier
+        for (k, it) in powerTierItems { it.state = (k == selTier) ? .on : .off }
+        let activeRaw = latestCtlPowerTierActive.split(separator: " ").first.map(String.init) ?? ""
+        let effTier = ["10W", "15W", "28W"].contains(activeRaw) ? activeRaw : (latestCtlPowerTier + "W")
+        let effName: String
+        switch effTier { case "10W": effName = "10W 超静音"; case "28W": effName = "28W 性能"; default: effName = "15W 平衡" }
+        let actTxt = latestCtlPowerTierActive.isEmpty ? "等待应用" : latestCtlPowerTierActive
+        let wallTxt = "🔌 功耗墙生效：\(effName)（\(actTxt)）· 实选 \(selTier)W"
+        if powerWallItem.title != wallTxt { powerWallItem.title = wallTxt }
+        // 均衡：自动 EPP + 睿频 + 核显封顶 1200（桌面默认）；满血：EPP 0 + 睿频 + 核显解锁（插电 2700 / 电池 1200）
+        presetBalItem.state = activeBase == "balanced" ? .on : .off
+        presetPerfItem.state = activeBase == "perf" ? .on : .off
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
         }
         vcnBadgeItem.state = showVcnBadge ? .on : .off
-        loginItem.state = FileManager.default.fileExists(atPath: launchAgentPath) ? .on : .off
+        loginItem.state = latestLaunchAgent ? .on : .off
+        let dpmInstalled = (ControlBridge.read("pm-dpm-ver") ?? "") == "2"
+        dpmInstallItem.isHidden = dpmInstalled
+        if !dpmInstalled {
+            dpmInstallItem.title = "⚡ 启用动态 GPU 调频 + 修复送显零拷贝（一次管理员授权）"
+        }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -1694,36 +1946,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: - Actions
 
     @objc private func applyPresetEco() {
-        ControlBridge.write("cppc-mode", "epp 224")
-        ControlBridge.write("cppc-boost", "0")
-        ControlBridge.write("gfxoff", "1")
-        ControlBridge.write("gpu-cap", "silent")
-        scheduleQuickRefresh()
+        manualPowerTier = "10"
+        schedBase = "eco"
+        resumeSchedulerAndApply()
     }
 
     @objc private func applyPresetBalanced() {
-        ControlBridge.write("cppc-mode", "auto")
-        ControlBridge.write("cppc-boost", "1")
-        ControlBridge.write("gfxoff", "1")
-        ControlBridge.write("gpu-cap", "auto")
-        scheduleQuickRefresh()
+        manualPowerTier = "15"
+        schedBase = "balanced"
+        resumeSchedulerAndApply()
     }
 
     @objc private func applyPresetPerf() {
-        ControlBridge.write("cppc-mode", "epp 0")
-        ControlBridge.write("cppc-boost", "1")
+        manualPowerTier = "28"
+        schedBase = "perf"
+        resumeSchedulerAndApply()
+    }
+
+    /// Preset picks are base profiles: scheduler stays enabled and only overrides while idle/thermal/fullscreen.
+    private func resumeSchedulerAndApply() {
         ControlBridge.write("gfxoff", "1")
-        ControlBridge.write("gpu-cap", "max")
+        schedEnabled = true
+        schedPendingCount = 0
+        schedLastAppliedKey = ""
+        applySchedulerState(force: true)
+        updateSchedulerStatus(cpu: nil, tempC: latest.socTempC)
+        scheduleQuickRefresh()
+    }
+
+    @objc private func showPowerWallHelp() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "功耗墙三档（软件直切，免重启）"
+        alert.informativeText = """
+        菜单里点 10W / 15W / 28W 即可立即切换（守护进程写 PhxS0ix RSMU 邮箱）：
+        • 10W 超静音：SPL 10W / SPPT 10W / FPPT 12W，实测 16 线程满载仍锁在 ≈10W、约 42–46°C。
+        • 15W 平衡：SPL 15W / SPPT 25W / FPPT 30W，实测满载 ≈15W。
+        • 28W 性能：SPL 28W / SPPT 35W / FPPT 45W，短时峰值可达 ≈42W。
+        另外 Fn+X 仍会通过 EC/SSDT 改 DPTC；守护进程每 20 秒会重新写回菜单所选档位，所以以菜单为准。
+        """
+        alert.addButton(withTitle: "好")
+        alert.runModal()
+    }
+
+    @objc private func selectPowerTier(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String else { return }
+        manualPowerTier = key
+        ControlBridge.write("power-tier", key)
+        for (k, it) in powerTierItems { it.state = (k == key) ? .on : .off }
         scheduleQuickRefresh()
     }
 
     @objc private func selectCppcMode(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
+        schedulerManualOverride()
         ControlBridge.write("cppc-mode", key)
         scheduleQuickRefresh()
     }
 
     @objc private func toggleBoost() {
+        schedulerManualOverride()
         let next = (latest.cppcBoost == 1) ? "0" : "1"
         ControlBridge.write("cppc-boost", next)
         scheduleQuickRefresh()
@@ -1737,6 +2019,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func selectGpuCap(_ sender: NSMenuItem) {
         guard let key = sender.representedObject as? String else { return }
+        schedulerManualOverride()
         ControlBridge.write("gpu-cap", key)
         scheduleQuickRefresh()
     }
@@ -1783,8 +2066,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             p.waitUntilExit()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in
-            self?.refreshNow(forceMenuUpdate: true)
+            guard let self = self else { return }
+            self.refreshNow(forceMenuUpdate: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                if self.latest.vcnUp == 0 { self.showVcnNeedsColdRebootAlert() }
+            }
         }
+    }
+
+    private func showVcnNeedsColdRebootAlert() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "VCN 硬解未恢复 — 软件热修不了"
+        alert.informativeText = """
+        硬件 VCN 引擎本次启动未拉起或已卡死，软件无法热复位。
+        请完全关机，等 10 秒后再开机（不要用“重新启动”）。
+        开机后本菜单应显示：🟢 视频硬解 (VCN) …硬解就绪。
+        当前 VCN 模式已设为仅硬解（关闭硬编，防再次并发卡死）。
+        """
+        alert.addButton(withTitle: "知道了")
+        alert.runModal()
     }
 
     @objc private func repairVideoHelpers() {
@@ -1798,7 +2099,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             p.waitUntilExit()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-            self?.refreshNow(forceMenuUpdate: true)
+            guard let self = self else { return }
+            self.refreshNow(forceMenuUpdate: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                if self.latest.vcnUp == 0 { self.showVcnNeedsColdRebootAlert() }
+            }
         }
     }
 
@@ -1814,6 +2119,371 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
             self?.refreshNow(forceMenuUpdate: true)
         }
+    }
+
+    // MARK: - Power Scheduler
+
+    private struct CpuSample {
+        let avg: Double       // mean per-core busy %
+        let maxCore: Double   // hottest core %
+        let busyCores: Int    // cores > 50 %
+        let totalCores: Double // busy core-equivalents (sum of per-core % / 100)
+    }
+
+    private func ensureSchedulerBaseline() {
+        let ctl = "/Users/Shared/gpu/ctl"
+        func ensure(_ name: String, _ value: String) {
+            if !FileManager.default.fileExists(atPath: ctl + "/" + name) { ControlBridge.write(name, value) }
+        }
+        ensure("idle-cstate", "3")
+        ensure("choose-cpu", "auto")
+        ensure("gfxoff", "1")
+        ensure("zerocopy", "1")
+        ensure("vcn", "decode")
+        // AC/DC C2/CC6 adaptive idle (was C1-HLT only on AC): Linux cpuidle C2 / Windows idle states equivalent.
+        if (ControlBridge.read("idle-cstate") ?? "") != "3" { ControlBridge.write("idle-cstate", "3") }
+    }
+
+    private func schedulerManualOverride() {
+        // Fine-grained manual knobs (EPP / boost / GPU cap) pause the scheduler; the visible status row (clickable)
+        // or the toggle at the bottom restores it.
+        schedEnabled = false
+        schedPendingCount = 0
+        schedLastAppliedKey = ""
+        updateSchedulerStatus(cpu: nil, tempC: latest.socTempC)
+    }
+
+    @objc private func toggleAutoScheduler() {
+        schedEnabled = !schedEnabled
+        schedPendingCount = 0
+        schedLastAppliedKey = ""
+        if schedEnabled {
+            schedLastCpuTicks = []
+            applySchedulerState(force: true)
+        }
+        updateSchedulerStatus(cpu: nil, tempC: latest.socTempC)
+        scheduleQuickRefresh()
+    }
+
+    private func sampleCpu() -> CpuSample {
+        var cpuCount: natural_t = 0
+        var info: processor_info_array_t?
+        var infoCount: mach_msg_type_number_t = 0
+        let kr = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cpuCount, &info, &infoCount)
+        guard kr == KERN_SUCCESS, let info = info else { return CpuSample(avg: 0, maxCore: 0, busyCores: 0, totalCores: 0) }
+        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(infoCount) * vm_size_t(MemoryLayout<integer_t>.size)) }
+        let n = Int(cpuCount)
+        let stride = Int(CPU_STATE_MAX)
+        var ticks = [Double](repeating: 0, count: n * stride)
+        for c in 0..<n {
+            let base = c * stride
+            for k in 0..<stride { ticks[base + k] = Double(info[base + k]) }
+        }
+        defer { schedLastCpuTicks = ticks }
+        let prev = schedLastCpuTicks
+        guard prev.count == ticks.count else { return CpuSample(avg: 0, maxCore: 0, busyCores: 0, totalCores: 0) }
+        var sum = 0.0, mx = 0.0, busy = 0, cnt = 0
+        for c in 0..<n {
+            let b = c * stride
+            let busyNow = ticks[b + Int(CPU_STATE_USER)] + ticks[b + Int(CPU_STATE_SYSTEM)] + ticks[b + Int(CPU_STATE_NICE)]
+            let busyOld = prev[b + Int(CPU_STATE_USER)] + prev[b + Int(CPU_STATE_SYSTEM)] + prev[b + Int(CPU_STATE_NICE)]
+            let idleNow = ticks[b + Int(CPU_STATE_IDLE)], idleOld = prev[b + Int(CPU_STATE_IDLE)]
+            let db = busyNow - busyOld, dt = db + (idleNow - idleOld)
+            guard dt > 0 else { continue }
+            let p = max(0, min(100, db / dt * 100))
+            sum += p; cnt += 1
+            if p > mx { mx = p }
+            if p > 50 { busy += 1 }
+        }
+        return CpuSample(avg: cnt > 0 ? sum / Double(cnt) : 0, maxCore: mx, busyCores: busy, totalCores: sum / 100.0)
+    }
+
+    private func frontmostIsFullscreen() -> Bool {
+        let now = Date()
+        if now.timeIntervalSince(schedLastFullscreenCheck) < 2.0 { return schedCachedFullscreen }
+        schedLastFullscreenCheck = now
+        schedCachedFullscreen = false
+        guard let app = NSWorkspace.shared.frontmostApplication, app.activationPolicy == .regular else { return false }
+        let pid = app.processIdentifier
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return false }
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        for w in list {
+            guard let owner = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, owner == pid else { continue }
+            let layer = (w[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            guard layer == 0 else { continue }
+            guard let bd = w[kCGWindowBounds as String] as? NSDictionary,
+                  let bw = (bd["Width"] as? NSNumber)?.doubleValue,
+                  let bh = (bd["Height"] as? NSNumber)?.doubleValue else { continue }
+            if bw >= Double(screen.width) * 0.95 && bh >= Double(screen.height) * 0.95 {
+                schedCachedFullscreen = true
+                break
+            }
+        }
+        return schedCachedFullscreen
+    }
+
+    /// Core-equivalents busy over a short window (host-wide aggregate). Used only for fast wake from low-load state.
+    private func quickCpuCores() -> Double {
+        var info = host_cpu_load_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { ptr -> kern_return_t in
+            ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
+        }
+        guard kr == KERN_SUCCESS else { return 0 }
+        let busy = Double(info.cpu_ticks.0 + info.cpu_ticks.1 + info.cpu_ticks.3)
+        let total = busy + Double(info.cpu_ticks.2)
+        let prev = schedQuickLast
+        schedQuickLast = (busy, total)
+        guard let p = prev, total > p.total else { return 0 }
+        let cores = Double(ProcessInfo.processInfo.activeProcessorCount)
+        return max(0, (busy - p.busy) / (total - p.total) * cores)
+    }
+
+    /// CPU% of the software video encode/decode XPC helpers (VTDecoderXPCService / VTEncoderXPCService).
+    /// Catches media playback even when VCN is down (software HEVC/AV1) or player is windowed/background.
+    private func sampleMediaCpu() {
+        let n = proc_listallpids(nil, 0)
+        guard n > 0 else { return }
+        var pids = [pid_t](repeating: 0, count: Int(n) + 32)
+        let m = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+        guard m > 0 else { return }
+        var cur: [pid_t: UInt64] = [:]
+        var sum: UInt64 = 0
+        let tiSize = Int32(MemoryLayout<proc_taskinfo>.size)
+        for i in 0..<Int(m) {
+            let pid = pids[i]
+            guard pid > 0 else { continue }
+            var nb = [CChar](repeating: 0, count: 64)
+            guard proc_name(pid, &nb, 64) > 0 else { continue }
+            let nm = String(cString: nb)
+            guard nm.contains("VTDecoderXPCService") || nm.contains("VTEncoderXPCService") else { continue }
+            var ti = proc_taskinfo()
+            guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &ti, tiSize) > 0 else { continue }
+            let t = ti.pti_total_user &+ ti.pti_total_system
+            cur[pid] = t
+            if let p = schedMediaPrev[pid] { sum &+= t &- p }
+        }
+        let now = Date().timeIntervalSince1970
+        let dt = now - schedMediaAt
+        if schedMediaAt > 0 && dt > 0.2 {
+            schedMediaCpu = Double(sum) / (dt * 1e7)   // ns -> % of one core
+        }
+        schedMediaPrev = cur
+        schedMediaAt = now
+        schedMediaBusy = schedMediaCpu >= 5.0
+    }
+
+    /// CoreAudio playback keeps an assertion from coreaudiod; poll every ~8 s on a background queue.
+    private func sampleAudioAssertion() {
+        guard !schedAudioChecking else { return }
+        schedAudioChecking = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var busy = false
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+            p.arguments = ["-g", "assertions"]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = FileHandle.nullDevice
+            if (try? p.run()) != nil {
+                p.waitUntilExit()
+                let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                for line in out.split(separator: "\n") {
+                    let l = line.lowercased()
+                    if l.contains("coreaudiod") || l.contains("named: \"audio") { busy = true; break }
+                }
+            }
+            DispatchQueue.main.async {
+                self?.schedAudioBusy = busy
+                self?.schedAudioChecking = false
+            }
+        }
+    }
+
+    private func schedFastWake() {
+        guard schedEnabled, schedState == .quiet else { return }
+        let cores = quickCpuCores()
+        if latest.vcnActive || schedMediaBusy || cores >= 0.8 {
+            schedState = (latest.vcnActive || schedMediaBusy) ? .video : .active
+            schedPending = schedState
+            schedPendingCount = 0
+            schedLowStreak = 0
+            applySchedulerState()
+            updateSchedulerStatus(cpu: nil, tempC: latest.socTempC)
+        }
+    }
+
+    private func schedulerTick() {
+        let cpu = sampleCpu()
+        sampleMediaCpu()
+        schedTickCount += 1
+        if schedTickCount % 4 == 0 || schedTickCount == 1 { sampleAudioAssertion() }
+        let tempC = latest.socTempC
+        if tempC >= 85.0 { schedThermalLatched = true }
+        if tempC <= 78.0 && schedThermalLatched { schedThermalLatched = false }
+        let displayAsleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        let mediaBusy = latest.vcnActive || schedMediaBusy
+        let fullscreen = !displayAsleep && frontmostIsFullscreen()
+
+        // Idle = actual system workload idle, NOT "mouse not moving". Windows/Linux governors key off utilisation:
+        // here total CPU core-equivalents + hottest core + no hardware/software media decode + no audio assertion.
+        // A 2.9-core background render (Trae/WorkBuddy) must never count as idle just because HID is quiet.
+        let quietEligible = cpu.totalCores < 0.45 && cpu.maxCore < 40.0 && !mediaBusy && !schedAudioBusy && !fullscreen
+        let quietHold = cpu.totalCores < 0.85 && cpu.maxCore < 65.0 && !mediaBusy && !schedAudioBusy && !fullscreen
+        if schedState != .quiet {
+            schedLowStreak = quietEligible ? schedLowStreak + 1 : 0
+        } else {
+            schedLowStreak = 0
+        }
+        let enterQuiet: Bool
+        if schedState == .quiet {
+            enterQuiet = displayAsleep || quietHold
+        } else {
+            enterQuiet = displayAsleep || (quietEligible && schedLowStreak >= 3)   // ≥ 6 s of genuinely light load
+        }
+
+        // Windows PPM profile selection: Idle > Constrained(thermal) > LowPower(media) > GameMode > LowLatency(perf) > Default
+        var candidate: PowerState
+        if enterQuiet { candidate = .quiet }
+        else if schedThermalLatched { candidate = .thermal }
+        else if fullscreen && cpu.totalCores >= 0.6 { candidate = .game }
+        else if cpu.totalCores >= 4.0 || cpu.maxCore >= 90.0 { candidate = .perf }
+        else if mediaBusy { candidate = .video }
+        else { candidate = .active }
+
+        if candidate != schedState {
+            if candidate == schedPending { schedPendingCount += 1 } else { schedPending = candidate; schedPendingCount = 1 }
+            let need = (candidate == .quiet || schedState == .thermal) ? 2 : 1
+            // quiet entry already required 3 consecutive light ticks; drop straight in once selected.
+            let effNeed = (candidate == .quiet && schedLowStreak >= 3 && schedState != .quiet) ? 1 : need
+            if schedPendingCount >= effNeed { schedState = candidate; schedPendingCount = 0; if candidate == .quiet { schedLowStreak = 0 } }
+        } else {
+            schedPendingCount = 0
+        }
+        if schedEnabled { applySchedulerState() }
+        updateSchedulerStatus(cpu: cpu, tempC: tempC)
+        if UserDefaults.standard.bool(forKey: "schedDebugLog") {
+            let line = String(format: "%@ state=%@ pending=%@/%d cores=%.2f avg=%.1f max=%.0f media=%.1f(audio=%d vcn=%d) temp=%.0f ac=%d fs=%d quiet=%@ ctl=%@/%@/%@\n", ISO8601DateFormatter().string(from: Date()), schedState.rawValue, schedPending.rawValue, schedPendingCount, cpu.totalCores, cpu.avg, cpu.maxCore, schedMediaCpu, schedAudioBusy ? 1 : 0, latest.vcnActive ? 1 : 0, tempC, latest.battExternal ? 1 : 0, fullscreen ? 1 : 0, enterQuiet ? "1" : "0", ControlBridge.read("cppc-mode") ?? "", ControlBridge.read("cppc-boost") ?? "", ControlBridge.read("gpu-cap") ?? "")
+            try? line.write(toFile: "/tmp/wujie_sched.log", atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func applySchedulerState(force: Bool = false) {
+        let ac = latest.battExternal
+        // GPU is never pinned to a fixed frequency: dynamic DPM (driver mode 3 event-driven race-to-idle when
+        // the busy-safe daemon is installed, else driver ondemand governor capped by daemon eco profile).
+        let dpmV2 = (ControlBridge.read("pm-dpm-ver") ?? "") == "2"
+        // Dynamic GPU policy (never a fixed clock): desktop/quiet/video use race-low (event-driven DPM idling at
+        // 1200/800 MHz, decays every tick, ignores 120Hz compositing IB churn); fullscreen game or 性能底 use race
+        // (same DPM but real submission bursts lift instantly to 2700 MHz, then decay 300 MHz/tick).
+        let allowBurst = (schedState == .game) || (schedBase == "perf")
+        let gpu = dpmV2 ? (allowBurst ? "race" : "race-low") : "eco"
+        func baseActive() -> (String, String, String) {
+            switch schedBase {
+            case "eco":
+                return ("epp 255", "0", ac ? "auto" : "auto")
+            case "perf":
+                return (ac ? "epp 0" : "epp 32", "1", ac ? "auto" : "eco")
+            default:
+                return ("auto", "1", ac ? "auto" : "eco")
+            }
+        }
+        var (cppc, boost, clpc) = baseActive()
+        switch schedState {
+        case .quiet:
+            cppc = "epp 255"; boost = "0"
+        case .thermal:
+            cppc = "epp 160"; boost = "0"
+        case .video:
+            break
+        case .game:
+            cppc = ac ? "epp 0" : "epp 32"; boost = "1"; clpc = ac ? "auto" : "eco"
+        case .perf:
+            switch schedBase {
+            case "eco":
+                cppc = ac ? "epp 128" : "epp 160"; boost = "1"
+            case "perf":
+                break
+            default:
+                cppc = ac ? "epp 16" : "epp 64"; boost = "1"
+            }
+        case .active:
+            break
+        }
+        let key = "\(schedBase)|\(cppc)|\(boost)|\(gpu)|\(clpc)|\(schedState.rawValue)"
+        if !force && key == schedLastAppliedKey { return }
+        schedLastAppliedKey = key
+        if (ControlBridge.read("cppc-mode") ?? "") != cppc { ControlBridge.write("cppc-mode", cppc) }
+        if (ControlBridge.read("cppc-boost") ?? "") != boost { ControlBridge.write("cppc-boost", boost) }
+        if (ControlBridge.read("gpu-cap") ?? "") != gpu { ControlBridge.write("gpu-cap", gpu) }
+        if cppc == "auto" && (ControlBridge.read("clpc") ?? "") != clpc { ControlBridge.write("clpc", clpc) }
+        // Watt wall: quiet/thermal drops to 10W (real heat reduction); other states use user's selected tier.
+        let desiredTier = (schedState == .quiet || schedState == .thermal) ? "10" : manualPowerTier
+        if (ControlBridge.read("power-tier") ?? "") != desiredTier { ControlBridge.write("power-tier", desiredTier) }
+    }
+
+    private func updateSchedulerStatus(cpu: CpuSample?, tempC: Double) {
+        guard schedulerStatusItem != nil, schedulerToggleItem != nil else { return }
+        schedulerToggleItem.state = schedEnabled ? .on : .off
+        if !schedEnabled {
+            schedulerStatusItem.title = "🤖 智能调度：已暂停 · 点此恢复自动"
+            return
+        }
+        let stLabel: String
+        switch schedState {
+        case .quiet: stLabel = "低载节能"
+        case .thermal: stLabel = "温控降频"
+        case .game: stLabel = "全屏/游戏性能"
+        case .video: stLabel = "视频解码节能"
+        case .perf: stLabel = "重载性能"
+        case .active: stLabel = "日常均衡"
+        }
+        let power = Double(latest.socketMwAvg > 0 ? latest.socketMwAvg : latest.socketMw) / 1000.0
+        let acStr = latest.battExternal ? "AC" : "电池"
+        let cpuStr = cpu.map { String(format: "总%.1f核/峰%.0f%%%@", $0.totalCores, $0.maxCore, (schedMediaBusy || latest.vcnActive) ? "/视频" : "") } ?? "CPU --"
+        let baseLabel: String
+        switch schedBase { case "eco": baseLabel = "省电底"; case "perf": baseLabel = "性能底"; default: baseLabel = "均衡底" }
+        schedulerStatusItem.title = String(format: "🤖 智能调度：%@/%@ · %@ · %.1fW · %@ · %.0f°C", stLabel, baseLabel, acStr, power, cpuStr, tempC)
+    }
+
+    @objc private func installDpmV2() {
+        guard FileManager.default.fileExists(atPath: dpmV2Script) else {
+            let a = NSAlert(); a.messageText = "找不到安装脚本"; a.informativeText = dpmV2Script
+            a.addButton(withTitle: "好"); a.runModal(); return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        let shell = "/bin/bash '" + dpmV2Script + "'"
+        let esc = shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let asrc = "do shell script \"" + esc + "\" with administrator privileges"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", asrc]
+            let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
+            do { try p.run(); p.waitUntilExit() } catch {
+                DispatchQueue.main.async { self?.showDpmResult(false, "无法调用管理员授权：\(error.localizedDescription)") }
+                return
+            }
+            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let ok = p.terminationStatus == 0 && out.contains("DPM_V2_INSTALLED")
+            DispatchQueue.main.async {
+                self?.refreshNow(forceMenuUpdate: true)
+                self?.showDpmResult(ok, out.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+        }
+    }
+
+    private func showDpmResult(_ ok: Bool, _ detail: String) {
+        let a = NSAlert()
+        if ok {
+            a.messageText = "动态 GPU 调频 + 送显修复已生效"
+            a.informativeText = "驱动切到事件驱动 DPM（不再固定频率）；零拷贝送显已按新守护逻辑在登录稳定后自动重新打开（最多重试 3 次，避免开机瞬态 DCN 页错误）。\n\n" + detail
+        } else {
+            a.messageText = "未启用动态 GPU 调频"
+            a.informativeText = "授权被取消或安装失败，调度继续用旧的限制档兜底。\n\n" + detail
+        }
+        a.addButton(withTitle: "好")
+        a.runModal()
     }
 
     @objc private func openReleaseGateCheck() {

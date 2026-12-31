@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v1.2 — 2026-12-28（AC 识别修复 / DPTC 功耗墙 / 星耀14Bar 1.2.0 功耗与噪音改版）
+
+### 新增 / 完成
+
+- **AC 适配器识别修复（ACAD._PSR ← ALIB → A026 无返回值）**：EFI `SSDT-ALIB.aml`（OEM `DRIP ALIBFIX`，rev5）+ config.plist ACPI Patch（固件 SSDT-1 `ALIB`→`XLIB`）。`pmset -g batt` 恢复 `AC Power`；相关脚本与说明在 `/Users/mike/RaccoonWork/acad-fix/`（本仓库未同步该目录）。
+- **DPTC 功耗墙**：`ALIB(0x0C)` → `A032` 写 SPL/FPPT/SPPT（05/06/07）。rev4 直调 `\_SB.A018(0x14/0x15/0x16,…)` 写入 Performance 三档 28000/45000/35000 mW；16 线程 8 核由 2.87 GHz→3.68–3.82 GHz（socket 15W→~26W），`AE_AML_NO_RETURN_VALUE` 归零。rev5 起开机仍 28W，`Fn+X`（EC FTVL）切 Balance 15W ↔ Performance 28W。
+- **星耀14Bar 1.2.0**：「一键场景切换」→「🔋 功耗与噪音（限功耗降噪 · 免输密码）」，三档预设重写（静音优先 epp 255 + 关睿频 + 核显 800MHz / 均衡 / 满血性能），新增只读「硬件功耗墙 DPTC」提示项；「CPU 调频」→「CPU 调频 / EPP（功耗偏好）」加提示（EPP/睿频只影响轻载；满载功耗墙由 DPTC 决定）；「780M 核显电源与频率」→「780M 核显频率上限」。
+- **实测结论（Docs/11 §9）**：28W 档下 epp 0/128/255 满载 ≈3.7–3.86 GHz 同功耗（EPP 不改满载功耗墙）；`debug.phx_cppc_max/min` 不可写（读回 -2）；`gpu-cap=eco/silent` 空闲 socket 25–28W→23–24W。
+
 ## v1.1 — 2026-12-27（星耀14Bar 定制 + VCN 并发修复 + 调频实测）
 
 ### 新增 / 完成
