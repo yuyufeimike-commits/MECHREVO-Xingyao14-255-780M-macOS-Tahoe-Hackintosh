@@ -153,6 +153,8 @@ struct Telemetry {
     var battExternal: Bool = false
     var battCharging: Bool = false
     var battWatts: Double = 0
+    var battMa: Int64 = 0
+    var battGaugeFrozen: Bool = false
     var battTimeRemMin: Int = -1
 
     // Network / AirDrop
@@ -241,6 +243,10 @@ func isInterfaceUp(_ target: String) -> Bool {
     return false
 }
 
+// 星耀14 EC 电量表冻结检测状态（见 readBattery 尾部注释）
+fileprivate var gaugeFrozenPct: Int = -1
+fileprivate var gaugeFrozenSince: TimeInterval = 0
+
 func readBattery(into t: inout Telemetry) {
     if let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
        let list = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] {
@@ -298,6 +304,17 @@ func readBattery(into t: inout Telemetry) {
         }
     }
     t.battWatts = Double(mv) * Double(rawMa) / 1_000_000.0
+    t.battMa = rawMa
+    // 星耀14 EC quirk (2026-12-31 实测): EC RSOC 电量表在放电时冻结（90 分钟掉 0 mAh，电压 12.99→12.82V
+    // 持续下降）。持续放电 ≥10 分钟而百分比纹丝不动时标记 UI 徽标，避免把 100% 当真。
+    if !t.battExternal && !t.battCharging && abs(rawMa) >= 800 && gaugeFrozenPct == t.battPct && t.battPct > 0 {
+        if gaugeFrozenSince == 0 { gaugeFrozenSince = Date().timeIntervalSinceReferenceDate }
+        t.battGaugeFrozen = (Date().timeIntervalSinceReferenceDate - gaugeFrozenSince) >= 600
+    } else {
+        gaugeFrozenPct = t.battPct
+        gaugeFrozenSince = 0
+        t.battGaugeFrozen = false
+    }
 }
 
 // MARK: - Gentle Background E-Core Cage (ZERO SIGSTOP, macOS-native PRIO_DARWIN_BG + PhxS0ix v22.7)
@@ -1370,8 +1387,8 @@ final class VcnHudController: NSObject, NSWindowDelegate {
         let tempC = t.gfxTempC > 0 ? t.gfxTempC : t.socTempC
         let zcStr = (t.zcSupported && t.zcEnabled == 1) ? "零拷贝 \(t.zcFlipUs)µs" : "SSE"
         statsLine2.stringValue = String(
-            format: "780M %dMHz (%d%%) · %.0f°C · 整芯 %.1fW · %@",
-            t.gfxClk, t.gfxBusy, tempC, apuW, zcStr
+            format: "780M %dMHz · %.0f°C · 整芯 %.1fW · %@",
+            t.gfxClk, tempC, apuW, zcStr
         )
     }
 }
@@ -1435,7 +1452,7 @@ final class TelemetryCardView: NSView {
         mainStack.addArrangedSubview(sep)
         sep.widthAnchor.constraint(equalTo: mainStack.widthAnchor).isActive = true
 
-        let keys = ["整芯 / 核心功耗", "780M 核显 / 温度", "VCN 硬解观察", "电池 / 实时功率", "显示 / CPPC"]
+        let keys = ["整芯 / 核心功耗", "780M 核显 / 温度", "VCN 硬解观察", "电池 / 整芯功率", "显示 / CPPC"]
         for (idx, pair) in gridLabels.enumerated() {
             pair[0].stringValue = keys[idx]
             let row = NSStackView(views: [pair[0], pair[1]])
@@ -1479,7 +1496,7 @@ final class TelemetryCardView: NSView {
                                            totalErrs)
 
         gridLabels[0][1].stringValue = String(format: "%.1fW  (核 %.1fW · SoC %.1fW)", apuW, coreW, socW)
-        gridLabels[1][1].stringValue = String(format: "%d MHz (%d%%) · %.0f°C", t.gfxClk, t.gfxBusy, tempC)
+        gridLabels[1][1].stringValue = String(format: "%d MHz · %.0f°C", t.gfxClk, tempC)
 
         // Row 2: Live VCN 4.0.2 Hardware Decode/Encode Monitor
         let vcnVal = gridLabels[2][1]
@@ -1507,7 +1524,10 @@ final class TelemetryCardView: NSView {
         var battStr = "无电池"
         if t.battPresent {
             let stateIcon = t.battExternal ? (t.battCharging ? "⚡" : "🔌") : "🔋"
-            let wStr = abs(t.battWatts) >= 0.1 ? String(format: " %+.1fW", t.battWatts) : ""
+            // 功耗主读数用 SMU 整芯（PMFW 硬件真值）；EC InstantAmperage 电表刻度未验证，只显示电流
+            let wStr = String(format: " · 整芯 %.1fW", apuW)
+            let aStr = (!t.battExternal && t.battMa != 0) ? String(format: " (%+.2fA)", Double(t.battMa) / 1000.0) : ""
+            let frozenStr = t.battGaugeFrozen ? " ⚠️电量计冻结" : ""
             var remStr = ""
             if t.battTimeRemMin > 0 {
                 let h = t.battTimeRemMin / 60
@@ -1515,7 +1535,7 @@ final class TelemetryCardView: NSView {
                 remStr = String(format: " (%d:%02d)", h, m)
             }
             let sysDiff = (t.battSysPct > 0 && t.battSysPct != t.battPct) ? " (系\(t.battSysPct)%)" : ""
-            battStr = "\(stateIcon) \(t.battPct)%\(sysDiff)\(wStr)\(remStr)"
+            battStr = "\(stateIcon) \(t.battPct)%\(sysDiff)\(frozenStr)\(wStr)\(aStr)\(remStr)"
         }
         gridLabels[3][1].stringValue = battStr
 
