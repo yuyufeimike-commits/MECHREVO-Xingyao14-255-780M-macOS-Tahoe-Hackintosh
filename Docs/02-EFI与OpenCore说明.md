@@ -26,7 +26,7 @@
 
 | GUID / Key | 值 |
 |---|---|
-| `7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args` | `keepsyms=1 revpatch=sbvmm ipc_control_port_options=0 -amfipassbeta amfi=0x80 amfi_get_out_of_my_way=0x1 phxdebug=1 alcid=21 -nohe -ibtcompatbeta debug=0x100 -btleadv` |
+| `7C436110-AB2A-4BBB-A880-FE41995C9F82:boot-args` | `keepsyms=1 revpatch=sbvmm ipc_control_port_options=0 -amfipassbeta amfi=0x80 amfi_get_out_of_my_way=0x1 phxdebug=1 alcid=21 -nohe -ibtcompatbeta debug=0x100 -btleadv alcapplid=21 alcverbs=1` |
 | `…:csr-active-config` | `7f080000`（0x087f） |
 | `…:run-efi-updater` | `No` |
 | `…:SystemAudioVolume` | `0x46` |
@@ -37,42 +37,52 @@
 | `…:revcpu` | `0` |
 | `…:revcpuname` | `AMD Ryzen 7 H 255` |
 
+### UEFI → Output（v1.2）
+
+| 键 | 值 | 说明 |
+|---|---|---|
+| `UIScale` | **2**（v1.1 为 0） | boot.efi Apple logo 阶段按 2x 绘制；配合驱动 300×190 mm（见 Docs/16） |
+| `Resolution` | `Max` | 不变 |
+| `ForceResolution` | `False` | 不变 |
+
 ### DeviceProperties
 
-- `PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x6)`（HDA）：`layout-id = 21`（AppleALC）。
+- `PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x6)`（HDEF/ALC256）：`layout-id = 21`；另加 `apple-layout-id = <15000000>`（21）。
 
 ### Kernel → Add（按加载顺序）
 
 | # | Bundle | Enabled | 备注 |
 |---|---|---|---|
 | 1 | Lilu.kext | ✅ | |
-| 2 | VirtualSMC.kext | ✅ | |
-| 3 | AMFIPass.kext | ✅ | |
-| 4 | PhxBringup.kext | ✅ | MinKernel 25.0.0（`phx-build=68`） |
-| 5 | SMCBatteryManager.kext | ✅ | |
-| 6 | ECEnabler.kext | ✅ | |
-| 7 | AppleALC.kext | ✅ | |
-| 8 | SimpleHDA.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
-| 9 | AppleMCEReporterDisabler.kext | ✅ | |
-| 10 | RestrictEvents.kext | ✅ | |
-| 11–12 | VoodooPS2Controller.kext (+Keyboard) | ✅ | |
-| 13–15 | VoodooI2C 插件（Input / Services / GPIO） | ✅ | |
-| 16 | VoodooI2C.kext | ✅ | |
-| 17 | VoodooI2CHID.kext | ✅ | |
-| 18 | IntelBluetoothFirmware.kext | ✅ | |
-| 19 | IntelBTPatcher.kext | ❌ | 禁用，给 BTLEAdvFixup 让路 |
-| 20 | BlueToolFixup.kext | ✅ | MinKernel 21.0.0 |
-| 21 | USBPorts.kext | ❌ | 禁用 |
-| 22 | PhxXhciKick.kext | ✅ | |
-| 23 | PhxGpioProbe.kext | ✅ | |
-| 24 | itlwm.kext | ❌ | 禁用（旧方案回退保留） |
-| 25 | RealtekRTL8111.kext | ✅ | |
-| 26 | PhxCPPC.kext | ✅ | |
-| 27 | BTLEAdvFixup.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
-| 28 | ForbiddenItlwm.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
-| 29 | BrightnessKeys.kext | ✅ | F1/F2 亮度键 |
+| 2 | PhxSleepPolicy.kext | ✅ | 睡眠策略：强制 S4 休眠（见 Docs/15，尚未实测） |
+| 3 | VirtualSMC.kext | ✅ | |
+| 4 | AMFIPass.kext | ✅ | |
+| 5 | PhxBringup.kext | ✅ | MinKernel 25.0.0；**B79 `8BA4FC6A…`**（v1.2 为 Build 68；见 Docs/17） |
+| 6 | SMCBatteryManager.kext | ✅ | |
+| 7 | ECEnabler.kext | ✅ | |
+| 8 | AppleALC.kext | ✅ | 含 ALC256/layout21 ConfigData 耳机孔补丁（Docs/14） |
+| 9 | SimpleHDA.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
+| 10 | AppleMCEReporterDisabler.kext | ✅ | |
+| 11 | RestrictEvents.kext | ✅ | |
+| 12–13 | VoodooPS2Controller.kext (+Keyboard) | ✅ | |
+| 14–16 | VoodooI2C 插件（Input / Services / GPIO） | ✅ | |
+| 17 | VoodooI2C.kext | ✅ | |
+| 18 | VoodooI2CHID.kext | ✅ | |
+| 19 | IntelBluetoothFirmware.kext | ✅ | |
+| 20 | IntelBTPatcher.kext | ❌ | 禁用，给 BTLEAdvFixup 让路 |
+| 21 | BlueToolFixup.kext | ✅ | MinKernel 21.0.0 |
+| 22 | USBPorts.kext | ❌ | 禁用 |
+| 23 | PhxXhciKick.kext | ✅ | |
+| 24 | PhxGpioProbe.kext | ✅ | |
+| 25 | itlwm.kext | ❌ | 禁用（旧方案回退保留） |
+| 26 | RealtekRTL8111.kext | ✅ | |
+| 27 | PhxCPPC.kext | ✅ | |
+| 28 | PhxS0ix.kext | ✅ | **v1.3 新增**：`v22.3.0 2CAA653D…`（White-Mac Scheduler 2.0，仅用 `PhxCLPC` + `pmChooseCPU`；S0i3 睡眠策略 gate 到 `ctl/sleep-mode`，见 Docs/17） |
+| 29 | BTLEAdvFixup.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
+| 30 | ForbiddenItlwm.kext | ✅ | MinKernel 25.0.0 / MaxKernel 25.99.99 |
+| 31 | BrightnessKeys.kext | ✅ | F1/F2 亮度键 |
 
-> `PhxS0ix.kext` 未加入 Kernel Add（本机不支持），v1.1 起已从仓库 `Kexts/` 中移除（避免误启用）。
+> `PhxS0ix.kext`：v1.1 曾因“本机不用 S0i3”移除；**v1.3 重新加入并启用**，只用于 `PhxCLPC` / `pmChooseCPU`（不启用 S0i3 睡眠，见 Docs/17）。
 
 ### ACPI → Add
 
@@ -81,19 +91,23 @@
 | SSDT-EC-USBX-LAPTOP.aml | ✅ | EC / USB 电源属性 |
 | SSDT-PLUG-ALT.aml | ✅ | CPU 电源管理 |
 | SSDT-PHXBKL.aml | ✅ | 背光相关（配合 PhxBacklight / BrightnessKeys） |
-| SSDT-ALIB.aml | ✅ | 键盘/设备别名等（本机） |
+| SSDT-ALIB.aml | ✅ | **ALIBFIX rev 5**：ACAD._PSR（AC 识别）+ DPTC 功耗墙，见 Docs/13 |
+| SSDT-S3-FAKE.aml | ✅ | 伪造 `_S3`（S4 休眠方案，见 Docs/15，尚未实测） |
 | SSDT-ENTP.aml | ❌ | 禁用 |
 | SSDT-BAT.aml | ❌ | 禁用 |
 | SSDT-TPD0.aml | ❌ | 禁用 |
 
 对应的 `.dsl` 源码一并保留在 `OC/ACPI/` 便于审阅。
 
+`ACPI → Patch`：原有 4 条（SSDT-BAT / TPD0 的 rename）保持禁用；**新增启用 1 条**：`ALIB -> XLIB rename (firmware SSDT-1) so SSDT-ALIB ALIBFIX can load`（`Find 14 42 5D 'ALIB' 02` → `Replace 14 42 5D 'XLIB' 02`，Count 1，TableSignature SSDT）。
+
 ### Drivers / Tools / Resources
 
 - Drivers：`apfs_aligned.efi`、`HfsPlus.efi`、`OpenRuntime.efi`、`OpenCanopy.efi`、`ResetNvramEntry.efi`（全部启用）。
 - Tools：`OpenShell.efi`。
 - Resources：Aurora/Moden26 主题（41 个 `.icns`）、Font、Audio、Label。
-- `Misc → Boot`：`PickerMode=External`、`PickerVariant=Aurora\Moden26`、`PickerAttributes=145 (0x91)`、`Timeout=5`、`LauncherOption=Short`、`HideAuxiliary=false`。
+- `Misc → Boot`：`PickerMode=External`、`PickerVariant=Aurora\Moden26`、`PickerAttributes=145 (0x91)`、`Timeout=5`、`LauncherOption=Short`、`HideAuxiliary=false`。、`HibernateMode=Auto`（S4 休眠；见 Docs/15）
+- `Booter → Quirks`：`DiscardHibernateMap=true`（S4 休眠；见 Docs/15）。
 - `Misc → Security`：`SecureBootModel=Disabled`、`Vault=Optional`、`ScanPolicy=0`、`DmgLoading=Signed`、`AllowNvramReset=true`。
 
 ## 3. 生成自己的 SMBIOS（必须）

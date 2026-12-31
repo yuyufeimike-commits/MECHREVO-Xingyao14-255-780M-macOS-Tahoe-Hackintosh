@@ -1,16 +1,16 @@
 # 重建 PhxAccel.kext
 
-`Components/PhxAccel.kext` 的源码来自上游 `lhdswl/mechrevo-wujie14-macos-tahoe`，叠加了本仓库的 120Hz 与亮度补丁。重建需要：
+`Components/PhxAccel.kext` 的源码来自上游 `lhdswl/mechrevo-wujie14-macos-tahoe`，叠加了本仓库的 120Hz、亮度与 300×190 mm HiDPI 补丁（v1.2）。重建需要：
 
 1. `luuumi-dev/nullarc` 源码（提供 `src/phxaccel` 与 `src/amd` 构建骨架）
 2. MacKernelSDK（可从 Acidanthera 获取）
-3. 本目录文件 + `../120hz/phxfb_wujie14.cpp`
+3. 本目录文件 + `../hidpi/phxfb_wujie14.cpp`（v1.2 最终版；`../120hz/` 为 v1.1 快照）
 
 ## 文件
 
 | 文件 | 说明 |
 |---|---|
-| `../120hz/phxfb_wujie14.cpp` | 最终版 phxfb（含 120Hz + DPCD 亮度 + probe v2 + reprobe） |
+| `../hidpi/phxfb_wujie14.cpp` | v1.2 最终版 phxfb（120Hz + DPCD 亮度 + probe v2 + reprobe + 300×190 mm dims/NativeFlag/快速刷新率测量）；v1.1 快照见 `../120hz/phxfb_wujie14.cpp`，差异见 `../hidpi/phxfb_hidpi_300x190_mm.patch` |
 | `nvrm_accel_wujie14.cpp` | 上游最新（未修改） |
 | `phxagdc_wujie14.cpp` | 上游最新（未修改） |
 | `phxscale_tables_wujie14.h`、`phx_smu_pm.h`、`phx_panel_timing.h` | 上游头文件 |

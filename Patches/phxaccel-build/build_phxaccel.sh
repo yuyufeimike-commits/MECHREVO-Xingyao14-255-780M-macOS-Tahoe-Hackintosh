@@ -7,7 +7,8 @@ NULLARC="${1:?usage: build_phxaccel.sh <nullarc-src-dir> <MacKernelSDK-dir> <fre
 SDK="${2:?missing MacKernelSDK}"
 OUT="${3:?missing fresh out dir}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-PHXFB="$(cd "$HERE/../120hz" && pwd)/phxfb_wujie14.cpp"
+# v1.2: phxfb source = Patches/hidpi/phxfb_wujie14.cpp (120Hz + DPCD brightness + 300x190mm HiDPI)
+PHXFB="$(cd "$HERE/../hidpi" && pwd)/phxfb_wujie14.cpp"
 
 [ -d "$NULLARC/phxaccel" ] && [ -d "$NULLARC/amd" ] || { echo "ERROR: $NULLARC 下没有 phxaccel/ 与 amd/"; exit 1; }
 [ -d "$SDK/Headers" ] || { echo "ERROR: $SDK 不是 MacKernelSDK（缺 Headers）"; exit 1; }

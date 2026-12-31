@@ -62,6 +62,14 @@
 				<key>Path</key>
 				<string>SSDT-ALIB.aml</string>
 			</dict>
+			<dict>
+				<key>Comment</key>
+				<string>SSDT-S3-FAKE (fake _S3 for S4-only firmware)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>Path</key>
+				<string>SSDT-S3-FAKE.aml</string>
+			</dict>
 		</array>
 		<key>Delete</key>
 		<array/>
@@ -439,7 +447,7 @@
 			<key>DisableVariableWrite</key>
 			<false/>
 			<key>DiscardHibernateMap</key>
-			<false/>
+			<true/>
 			<key>EnableSafeModeSlide</key>
 			<true/>
 			<key>EnableWriteUnprotector</key>
@@ -478,6 +486,10 @@
 		<dict>
 			<key>PciRoot(0x0)/Pci(0x8,0x1)/Pci(0x0,0x6)</key>
 			<dict>
+				<key>apple-layout-id</key>
+				<data>
+				FQAAAA==
+				</data>
 				<key>layout-id</key>
 				<integer>21</integer>
 			</dict>
@@ -500,6 +512,24 @@
 				<true/>
 				<key>ExecutablePath</key>
 				<string>Contents/MacOS/Lilu</string>
+				<key>MaxKernel</key>
+				<string></string>
+				<key>MinKernel</key>
+				<string></string>
+				<key>PlistPath</key>
+				<string>Contents/Info.plist</string>
+			</dict>
+			<dict>
+				<key>Arch</key>
+				<string>Any</string>
+				<key>BundlePath</key>
+				<string>PhxSleepPolicy.kext</string>
+				<key>Comment</key>
+				<string>PhxSleepPolicy: force S4 hibernate policy (no S3 firmware)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>ExecutablePath</key>
+				<string>Contents/MacOS/PhxSleepPolicy</string>
 				<key>MaxKernel</key>
 				<string></string>
 				<key>MinKernel</key>
@@ -950,6 +980,24 @@
 				<true/>
 				<key>ExecutablePath</key>
 				<string>Contents/MacOS/PhxCPPC</string>
+				<key>MaxKernel</key>
+				<string></string>
+				<key>MinKernel</key>
+				<string></string>
+				<key>PlistPath</key>
+				<string>Contents/Info.plist</string>
+			</dict>
+			<dict>
+				<key>Arch</key>
+				<string>x86_64</string>
+				<key>BundlePath</key>
+				<string>PhxS0ix.kext</string>
+				<key>Comment</key>
+				<string>PhxS0ix 22.3.0 (White-Mac Scheduler 2.0: PhxCLPC + pmChooseCPU; v1.3)</string>
+				<key>Enabled</key>
+				<true/>
+				<key>ExecutablePath</key>
+				<string>Contents/MacOS/PhxS0ix</string>
 				<key>MaxKernel</key>
 				<string></string>
 				<key>MinKernel</key>
@@ -2104,7 +2152,7 @@
 			<key>ConsoleAttributes</key>
 			<integer>0</integer>
 			<key>HibernateMode</key>
-			<string>None</string>
+			<string>Auto</string>
 			<key>HibernateSkipsPicker</key>
 			<false/>
 			<key>HideAuxiliary</key>
@@ -2236,7 +2284,7 @@
 				AAAAAAAAAAAAAAAAAAA=
 				</data>
 				<key>boot-args</key>
-				<string>keepsyms=1 revpatch=sbvmm ipc_control_port_options=0 -amfipassbeta amfi=0x80 amfi_get_out_of_my_way=0x1 phxdebug=1 alcid=21 -nohe -ibtcompatbeta debug=0x100 -btleadv</string>
+				<string>keepsyms=1 revpatch=sbvmm ipc_control_port_options=0 -amfipassbeta amfi=0x80 amfi_get_out_of_my_way=0x1 phxdebug=1 alcid=21 -nohe -ibtcompatbeta debug=0x100 -btleadv alcapplid=21 alcverbs=1</string>
 				<key>csr-active-config</key>
 				<data>
 				fwgAAA==
@@ -2552,7 +2600,7 @@
 			<key>TextRenderer</key>
 			<string>BuiltinGraphics</string>
 			<key>UIScale</key>
-			<integer>0</integer>
+			<integer>2</integer>
 			<key>UgaPassThrough</key>
 			<false/>
 		</dict>

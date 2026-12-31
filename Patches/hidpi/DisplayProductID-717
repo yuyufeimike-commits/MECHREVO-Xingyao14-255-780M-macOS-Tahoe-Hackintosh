@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DisplayVendorID</key>
+	<integer>1970170734</integer>
+	<key>DisplayProductID</key>
+	<integer>1815</integer>
+	<key>DisplayProductName</key>
+	<string>Built-in Retina Display</string>
+	<key>IODisplayIsDigital</key>
+	<true/>
+	<key>DisplayPixelDimensions</key>
+	<data>AAALQAAABwg=</data>
+	<key>DisplayHorizontalImageSize</key>
+	<integer>300</integer>
+	<key>DisplayVerticalImageSize</key>
+	<integer>190</integer>
+	<key>IOGFlags</key>
+	<integer>4</integer>
+	<key>target-default-ppmm</key>
+	<real>9.6</real>
+	<key>scale-resolutions</key>
+	<array>
+		<data>AAAQAAAACgAAAAAB</data>
+		<data>AAAPAAAACWAAAAAB</data>
+		<data>AAANIAAACDQAAAAB</data>
+		<data>AAALQAAABwgAAAAB</data>
+		<data>AAAKAAAABkAAAAAB</data>
+		<data>AAAIAAAABQAAAAAB</data>
+		<data>AAAHgAAABLAAAAABACAAAA==</data>
+		<data>AAAGkAAABBoAAAAB</data>
+		<data>AAAFoAAAA4QAAAAB</data>
+		<data>AAAFAAAAAyAAAAAB</data>
+		<data>AAAQAAAACgAAAAAJAKAAAA==</data>
+		<data>AAAPAAAACWAAAAAJAKAAAA==</data>
+		<data>AAANIAAACDQAAAAJAKAAAA==</data>
+		<data>AAALQAAABwgAAAAJAKAAAA==</data>
+		<data>AAAKAAAABkAAAAAJAKAAAA==</data>
+		<data>AAAIAAAABQAAAAAJAKAAAA==</data>
+		<data>AAAHgAAABLAAAAAJAKAAAA==</data>
+	</array>
+</dict>
+</plist>
