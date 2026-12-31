@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## v1.4 — 2026-12-31（macOS 26.7.3/25G342 原地升级 + 上游 ecebbb5 全栈移植 + 星耀14Bar 2.0 + 关机白屏/功耗墙修复）
+
+### 新增 / 完成
+
+- **macOS 26.6.2 (25G83) → 26.7.3 (25G342) 完整安装器原地升级**：对齐上游 [`lhdswl/mechrevo-wujie14-macos-tahoe`](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `ecebbb5` 的 25G342 验收基线；升级前移除 boot-args `-btleadv`、加 `-lilubetaall`（待验证后加回）。升级副作用与修复见 [Docs/22](Docs/22-macOS26.7.3升级与作者栈移植.md)：CoreTypes.bundle 更新清空 `PhxGPU/` 导致 WindowServer 崩溃回落 GOP（从升级前备份恢复）；26.7.3 AuxKC `restricted` 标志导致 kinst.sh 发布失败（已修补）；WindowServer 保存模式变 60Hz（CG API 持久设回 120Hz）。
+- **内核栈切换到上游 `ecebbb5` 最新**（全部为 lhdswl 产物，本仓库负责适配/安装/验证）：`PhxBringup` **B85** `C23E3623`、`PhxS0ix` **v22.7.0** `50E31010`（虚拟 E-Core 6P+2E、电池 V/f 膝点）、`NVMTLDriver` **v79** `4BF6DDCC`、VCN 新解码三件套（保持 `ctl/vcn=decode`）。`phxcppcd` 换上游 ecebbb5 版 + **2 处本机安全门控**（`Patches/sched-ecebbb5/`）：S0i3 opt-in（本机无 `EC0.ECS3`，继续 S4）、零拷贝冷启动 100s 门控 + fault 熔断重试。
+- **合并版 PhxAccel `51CB6927`（本仓库源码级三方合并）**：上游 ecebbb5（Issue #3 OTG 锁 + power-dirty CTX15 重装、Gamma LUT v2、DRR v2 默认关、Issue #4/#5）+ 本仓库 120Hz V_TOTAL、DPCD OLED 亮度、`systemWillShutdown` 关机灭背光、300×190mm HiDPI。源码与构建脚本 `Patches/phxaccel-merged/`，产物 `Components/PhxAccel.kext`。
+- **关机/开机白屏根因修复（Docs/20）**：DCN 零拷贝写 HUBP 缺 `OTG_MASTER_UPDATE_LOCK` → VMID 撕裂 fault/白屏；`gZcPowerDirty` 跨电源周期重装 CTX15；关机先灭背光再排空零拷贝；`zc_boot_ready` 冷启动门控。
+- **功耗墙三档（Docs/21，当前停用保留）**：RSMU 邮箱软件三档 10/15/28W（`Patches/power-tiers/`），实测 10W 满载 8.1–10.2W、15W 满载 15.0W、28W 静置 26–28W。
+- **星耀14Bar 2.0（XingyaoBar）**：基于上游 `apps/WujieBar @ ecebbb5` 移植（`Components/xingyao14bar-2.0/`，BundleID `com.xingyao14.xingyaobar`）；保留遥测/体检/预设/CLPC/E-Core/race/120Hz/零拷贝/Gamma/VCN，删除本机不适用项（S0i3、外接屏、DRR、软件 ProMotion、pmwatch），S0i3 体检替换为内屏 120Hz HiDPI 体检。旧星耀14Bar 1.3.6 保留在 `Components/xingyao14bar/`。
+- **调度策略**：停用本机旧六态用户态调度，采用上游 v22.7 内核级 CLPC/pmChooseCPU/E-Core（更接近苹果 XCPM 模型，上游电池 A/B +36.7%）；旧成果（功耗墙三档、六态 Bar）全部保留未删。
+
+### 已知未完成 / 待验证（v1.4）
+
+- 关机/开机白屏是否彻底消除待完整关机重启验证；`-btleadv` 未加回（AirDrop 待验证）。
+- DRR 默认关闭未启用；VCN 硬编并发未解除（decode-only）；功耗墙三档停用。
+- 本仓库 `EFI/OC/Kexts` 已更新 B85/v22.7；`Components/NVMTLDriver.bundle` 已同步 v79。
+
 ## v1.3 — 2026-12-29（开机锁屏白屏修复：PhxBringup B79 + PhxS0ix v22.3 + NVMTL v62 + irq-fence MSI；CPU 响应；归属与局限文档）
 
 ### 新增 / 完成

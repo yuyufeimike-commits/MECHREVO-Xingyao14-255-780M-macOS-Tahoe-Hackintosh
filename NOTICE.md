@@ -7,7 +7,7 @@
 1. **lhdswl/mechrevo-wujie14-macos-tahoe** (https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe)
    - 无界/星耀 14 的 `PhxBringup`、`PhxAccel`（`PhxAMDFB` / `NMXAccel`）、`PhxNativeMetal`（零 Vulkan Metal 3）、VCN 4.0.2 / AV1 方案、`WujieBar`、`PhxCPPC`、部署与验证脚本、自定义 SSDT。
    - 许可证：原创适配代码与 `PhxNativeMetal` 等为 MIT（或可选 GPL-2.0-only）；`PhxAccel` 等衍生自 NullMoth 的部分为 **PolyForm Noncommercial 1.0.0**；详见 `LICENSES/`。
-   - 本仓库的 `Patches/120hz/phxfb_wujie14.cpp` 是在该项目最新 `scripts/macmini/phxfb_wujie14.cpp` 基础上叠加 **120Hz 原生 V_TOTAL 减半** 与 **DPCD 亮度 / probe v2** 补丁而成；`Components/PhxAccel.kext` 为对应构建产物。
+   - 本仓库的 `Patches/120hz/phxfb_wujie14.cpp` 是在该项目 `9cf7cda` 版 `phxfb_wujie14.cpp` 基础上叠加 **120Hz 原生 V_TOTAL 减半** 与 **DPCD 亮度 / probe v2** 补丁而成；**v1.4（2026-12-31）起 `Components/PhxAccel.kext` 为「上游 `main @ ecebbb5` + 本机特性」的三方合并构建（`Patches/phxaccel-merged/`）**，保留本机 120Hz/DPCD 亮度/关机灭背光，纳入上游 Issue #3 OTG 锁、Gamma LUT v2、DRR（默认关）。内核栈 B85 / PhxS0ix v22.7 / NVMTL v79 / VCN 解码插件 / phxcppcd（含 2 处本机安全门控，`Patches/sched-ecebbb5/`）均来自该项目 `ecebbb5`；星耀14Bar 2.0 基于其 `apps/WujieBar` 移植。
 
 2. **luuumi-dev/nullarc** (https://github.com/luuumi-dev/nullarc)
    - AMD RDNA 3 / Phoenix（Radeon 780M）macOS bring-up 架构、`PhxBringup`、`PhxAccel`、`PhxCPPC`、`dmubboot`、`ddcbb`、显示/电源 bring-up 基础。

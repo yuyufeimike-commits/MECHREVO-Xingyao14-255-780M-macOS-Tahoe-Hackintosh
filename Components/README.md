@@ -4,10 +4,12 @@
 
 | 路径 | 安装位置 | 说明 |
 |---|---|---|
-| `PhxAccel.kext/` | `/Library/Extensions/PhxAccel.kext` + AuxKC（`kinst.sh`） | 最终版 PhxAccel（v1.2 UUID `B36D8116…`，410,528 B）：`PhxAMDFB` + `NMXAccel`，含 120Hz、DPCD 亮度、probe v2、reprobe、**300×190 mm HiDPI/NativeFlag、快速刷新率测量**（见 Docs/16；v1.1 为 UUID `540D196C…`） |
-| `NVMTLDriver.bundle/` | `PhxGPU/Native/NVMTLDriver.bundle`，并让 `/Library/GPUBundles/NVMTLDriver.bundle` 指向它 | 仓库内仍为 v1.1 的 PhxNativeMetal **M9E**（17.7 MB，sha256 `35dae228…031a`）；**v1.3 系统层已用上游 v62（`B0357A13`）**，升级走 `Patches/sched-b79/install_sched_b79.sh`（调上游 `switch_metal_driver.sh --upgrade-ws`），见 Docs/17 |
+| `PhxAccel.kext/` | `/Library/Extensions/PhxAccel.kext` + AuxKC（`kinst.sh`） | **v1.4 合并版 PhxAccel**（UUID `51CB6927…`，430,288 B）：上游 ecebbb5（Issue #3 OTG 锁/power-dirty 重装 CTX15、Gamma LUT v2、DRR 默认关、Issue #4/#5）+ 本机 120Hz、DPCD 亮度、关机灭背光、300×190 mm HiDPI；源码 `Patches/phxaccel-merged/`（v1.2 `B36D8116…` 源码保留在 `Patches/hidpi/`） |
+| `NVMTLDriver.bundle/` | `PhxGPU/Native/NVMTLDriver.bundle`，并让 `/Library/GPUBundles/NVMTLDriver.bundle` 指向它 | **v1.4 已同步上游 v79**（`4BF6DDCC…`，lhdswl ecebbb5，含 v69–v79 全部修复）；v1.3 系统层为 v62（`B0357A13`，见 Docs/17），v1.1 历史快照 M9E 已被 v79 取代 |
 | `gpu-boot/` | `/Users/Shared/gpu/` | `phxboot.sh`、`kinst.sh`、`full.sh`、`bringup5.sh`、`phxcppcd.sh`（星耀14 定制：默认 `vcn=decode`、VCN 卡死 repair 报需重启；**v1.3 起 phxboot/full 用上游 9cf7cda 版、phxcppcd 用上游 9cf7cda + S0i3 opt-in 修订**）、`verify_native_metal_release.sh`、`phxctl/{mesboot,phxctl,phx_av1}` |
-| `xingyao14bar/` | `/Applications/WujieBar.app` + 登录自启 | 定制版 **星耀14Bar 1.1.0**：`WujieBar.swift` 源码、`WujieBar.app`、`build.sh`、说明（删除 S0i3/60Hz/pmwatch，健康检查 6 项，VCN/MMHUB 增强） |
+| `xingyao14bar/` | `/Applications/WujieBar.app` + 登录自启 | 定制版 **星耀14Bar 1.1.0**（迭代至 1.3.6）：`WujieBar.swift` 源码、`WujieBar.app`、`build.sh`、说明（删除 S0i3/60Hz/pmwatch，健康检查 6 项，VCN/MMHUB 增强）；**v1.4 起停用**（保留存档） |
+| `xingyao14bar-2.0/` | `/Applications/XingyaoBar.app` + 登录自启 | **v1.4 星耀14Bar 2.0**：基于上游 `apps/WujieBar @ ecebbb5` 移植定制（BundleID `com.xingyao14.xingyaobar`），源码 `XingyaoBar.swift`、`build.sh`、`LaunchAgent`、README；删除 S0i3/外接屏/DRR/软件 ProMotion/pmwatch，内屏 120Hz HiDPI 体检 |
+| `phxva/` | `PhxGPU/`（`PhxVADriver`、`AMDRadeonVADriver2`、`PhxAV1VideoDecoder`） | **v1.4 上游 ecebbb5 VCN 解码插件**（`8DF31570`/`560219AE`/AV1 decoder）；本机保持 `ctl/vcn=decode`（`phxva-no-enc` 门禁），硬编并发卡死未解除 |
 | `LaunchDaemons/local.phxboot.plist` | `/Library/LaunchDaemons/` | 开机拉起 `phxboot.sh` |
 | `LaunchDaemons/local.phxcppcd.plist` | `/Library/LaunchDaemons/` | 常驻 `phxcppcd.sh`（CPPC/EPP/GPU/GFXOFF/零拷贝/VCN 控制桥） |
 | `LaunchAgents/local.phx.allow-nn.plist` | `~/Library/LaunchAgents/` | 登录设置 `PHX_NATIVE_ALLOW_NN=1`（Preview PDF / QQ 条码需要） |

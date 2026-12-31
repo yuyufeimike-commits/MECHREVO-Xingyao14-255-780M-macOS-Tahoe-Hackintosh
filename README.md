@@ -1,9 +1,9 @@
-# 机械革命 星耀14 255（Ryzen 7 H 255 / Radeon 780M）— macOS Tahoe 26.6.2 黑苹果整合包
+# 机械革命 星耀14 255（Ryzen 7 H 255 / Radeon 780M）— macOS Tahoe 26.7.3 黑苹果整合包
 
 <p align="center">
-  <b>星耀14 255 · macOS Tahoe 26.6.2 (x86_64) · OpenCore 1.0.8</b><br>
-  120Hz 原生刷新率 · 300×190 mm HiDPI · PhxNativeMetal（零 Vulkan）· PhxBringup B79 + PhxS0ix v22.3（CLPC / pmChooseCPU）<br>
-  VCN 4.0.2 AV1 硬解 · Wi-Fi / 隔空投送 · ALC256 耳机孔 · DPTC 15W/28W（Fn+X）· 开机锁屏白屏已修复
+  <b>星耀14 255 · macOS Tahoe 26.7.3 (x86_64) · OpenCore 1.0.8</b><br>
+  120Hz 原生刷新率 · 300×190 mm HiDPI · PhxNativeMetal v79（零 Vulkan）· PhxBringup B85 + PhxS0ix v22.7（CLPC / pmChooseCPU / 虚拟 E-Core）<br>
+  VCN 4.0.2 AV1 硬解 · Wi-Fi / 隔空投送 · ALC256 耳机孔 · 零拷贝送显 · 合并版 PhxAccel（Gamma LUT）· 开机锁屏白屏已修复
 </p>
 
 <p align="center">
@@ -15,10 +15,10 @@
   <img alt="License" src="https://img.shields.io/badge/License-MIT%20%2F%20PolyForm--NC%201.0-blue">
 </p>
 
-> **一句话**：机械革命 星耀14 255（AMD Ryzen 7 H 255 / Radeon 780M）在 macOS Tahoe 26.6.2 上的黑苹果整合包 —— 内屏原生 **2880×1800 @ 120Hz**、HiDPI **1440×900**、原生亮度、零 Vulkan 的 **PhxNativeMetal**、**VCN 4.0.2** 硬解、Wi-Fi/隔空投送/蓝牙/音频/触控板/电池可用；**全程零修改 macOS 密封系统卷（SSV）**。
+> **一句话**：机械革命 星耀14 255（AMD Ryzen 7 H 255 / Radeon 780M）在 macOS Tahoe 26.7.3 上的黑苹果整合包 —— 内屏原生 **2880×1800 @ 120Hz**、HiDPI **1440×900**、原生亮度、零 Vulkan 的 **PhxNativeMetal**、**VCN 4.0.2** 硬解、Wi-Fi/隔空投送/蓝牙/音频/触控板/电池可用；**全程零修改 macOS 密封系统卷（SSV）**。
 >
 > 机型：**机械革命 星耀14 255 版本**（MECHREVO 星耀14，AMD Ryzen 7 H 255 + Radeon 780M）
-> 系统：macOS Tahoe **26.6.2（25G83）** x86_64 · OpenCore **1.0.8（REL-108）** · SMBIOS `MacBookPro16,1`
+> 系统：macOS Tahoe **26.7.3（25G342）** x86_64（v1.4 由 26.6.2/25G83 原地升级，历史记录见 Docs/22）· OpenCore **1.0.8（REL-108）** · SMBIOS `MacBookPro16,1`
 > 状态：**已在本机实测可用**（内屏原生 **2880×1800 @ 120Hz**、HiDPI 1440×900、原生亮度调节、**开机锁屏白屏已修复（v1.3）**、Wi-Fi + 隔空投送 AWDL/BLE、蓝牙、音频、触控板、电池、原生 Metal 3（v62）、VCN 4.0.2 + AV1 硬解、星耀14Bar 定制菜单栏）
 
 > ⚠️ **先读 [DISCLAIMER.md](DISCLAIMER.md)（免责声明）**。
@@ -223,7 +223,7 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 
 本整合包站在以下开源项目肩上（详见 [NOTICE.md](NOTICE.md) 与 [LICENSES/](LICENSES/)）：
 
-- **[lhdswl/mechrevo-wujie14-macos-tahoe](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe)** — 无界/星耀 14 的 PhxBringup / PhxAccel / PhxNativeMetal / VCN / 脚本基础；本仓库的 PhxAccel 在其 `phxfb_wujie14.cpp` 上叠加了 **120Hz 原生切换**与 **DPCD 亮度/probe** 补丁；**v1.3 的 PhxBringup B79（零 fallback MSI）、PhxS0ix v22.3.0（PhxCLPC + pmChooseCPU）、NVMTL v62、phxboot/full/phxcppcd（9cf7cda）同样来自该仓库**；**v1.2 的 300×190 mm HiDPI 补丁来自其 `d20ee21`（Issue #4）**。逐项归属与功劳见 [Docs/18](Docs/18-项目归属与贡献矩阵.md)。
+- **[lhdswl/mechrevo-wujie14-macos-tahoe](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe)**（同机型上游）— 无界/星耀 14 的 PhxBringup / PhxAccel / PhxNativeMetal / VCN / 脚本基础；本仓库的 PhxAccel 在其 `phxfb_wujie14.cpp` 上叠加了 **120Hz 原生切换**与 **DPCD 亮度/probe** 补丁；v1.3 的 **B79 / PhxS0ix v22.3 / NVMTL v62 / phxcppcd（9cf7cda）**、v1.4 的 **B85 / PhxS0ix v22.7 / NVMTL v79 / VCN 新解码插件 / phxcppcd（ecebbb5）**、**300×190 mm HiDPI（`d20ee21`，Issue #4）**、**Issue #3 零拷贝 OTG 锁与 Gamma LUT/DRR** 全部来自该仓库；星耀14Bar 2.0 基于其 `apps/WujieBar` 移植。逐项归属与功劳见 [Docs/18](Docs/18-项目归属与贡献矩阵.md)。
 - **[luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)** 与 **[QiRanChenk/nullarc](https://github.com/QiRanChenk/nullarc)** — PhxBringup、PhxAccel 架构与构建骨架。
 - **NullMoth Systems — [nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)** — `PhxAccel` / `NVMTLDriver` 基础（PolyForm Noncommercial 1.0.0）。
 - **[retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)** — Intel AX211 原生 Wi-Fi + AWDL 隔空投送 + `BTLEAdvFixup`（GPL-2.0）；本仓库附带了 **25G83（26.6.2）本地适配补丁文件**。
@@ -235,12 +235,14 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 
 | 组件（本仓库或系统层） | 版本 / UUID | 来源项目 | 署名 / 许可 |
 |---|---|---|---|
-| `EFI/OC/Kexts/PhxBringup.kext` | **B79** `8BA4FC6A…` | [lhdswl/mechrevo-wujie14-macos-tahoe](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `9cf7cda`（基础来自 [luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)） | lhdswl；MIT / GPL-2.0（可选） |
-| `EFI/OC/Kexts/PhxS0ix.kext` | **v22.3.0** `2CAA653D…` | lhdswl `9cf7cda`（White-Mac Scheduler 2.0；基础 `nullarc`） | lhdswl；MIT / GPL-2.0（可选） |
+| `EFI/OC/Kexts/PhxBringup.kext` | **B85** `C23E3623…`（v1.3 为 B79 `8BA4FC6A…`） | [lhdswl/mechrevo-wujie14-macos-tahoe](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `ecebbb5`（基础来自 [luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)） | lhdswl；MIT / GPL-2.0（可选） |
+| `EFI/OC/Kexts/PhxS0ix.kext` | **v22.7.0** `50E31010…`（v1.3 为 v22.3.0 `2CAA653D…`） | lhdswl `ecebbb5`（PhxCLPC + pmChooseCPU + 虚拟 E-Core 6P+2E；基础 `nullarc`） | lhdswl；MIT / GPL-2.0（可选） |
 | `EFI/OC/Kexts/PhxCPPC.kext` | 1.0.3 `DC01E5A8…` | `nullarc` 体系 / lhdswl | MIT / GPL-2.0（可选） |
-| `/Library/GPUBundles/NVMTLDriver.bundle`（系统层 v1.3；仓库 `Components/` 内为 M9E 快照） | **v62** `B0357A13…`（仓库快照 M9E） | **lhdswl** PhxNativeMetal（零 Vulkan）；基础 [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver) + `nullarc` + [air-to-nir](https://github.com/UniXNU) + 静态链接 Mesa | **PolyForm Noncommercial 1.0.0**（NullMoth Systems）+ BSD-2-Clause-Patent + MIT |
-| `Components/PhxAccel.kext`（+ `Patches/hidpi/phxfb_wujie14.cpp` 源码） | **v1.2** `B36D8116…` | 本仓库构建；300×190 mm 补丁来自 lhdswl `d20ee21`（Issue #4）+ 本仓库 120Hz / DPCD 亮度 / probe；基础 `nullmoth/nvidia-macos-driver` + `nullarc` | **PolyForm Noncommercial 1.0.0** + 本仓库 MIT |
-| `phxboot.sh` / `full.sh` / `phxcppcd.sh`（`/Users/Shared/gpu/`） | 上游 `9cf7cda` + 本仓库 phxcppcd 1 处修订 | lhdswl（基础 `nullarc` 运行时脚本） | MIT |
+| `/Library/GPUBundles/NVMTLDriver.bundle`（系统层 v1.4；仓库 `Components/` 快照同步） | **v79** `4BF6DDCC…` | **lhdswl** PhxNativeMetal（零 Vulkan）；基础 [nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver) + `nullarc` + [air-to-nir](https://github.com/UniXNU) + 静态链接 Mesa | **PolyForm Noncommercial 1.0.0**（NullMoth Systems）+ BSD-2-Clause-Patent + MIT |
+| `Components/PhxAccel.kext`（+ `Patches/phxaccel-merged/phxfb_wujie14.cpp` 合并源码；历史 v1.2 源码在 `Patches/hidpi/`） | **合并版** `51CB6927…`（v1.2 为 `B36D8116…`） | 本仓库**源码级三方合并**：上游 `ecebbb5`（Issue #3 OTG 锁/power-dirty 重装 CTX15、Gamma LUT v2、DRR 默认关、Issue #4/#5）+ 本仓库 120Hz / DPCD 亮度 / 关机灭背光 / 300×190 mm；基础 `nullmoth/nvidia-macos-driver` + `nullarc` | **PolyForm Noncommercial 1.0.0** + 本仓库 MIT |
+| `phxboot.sh` / `full.sh` / `phxcppcd.sh`（`/Users/Shared/gpu/`） | 上游 `ecebbb5`（v1.3 为 `9cf7cda`）+ 本仓库 phxcppcd **2 处安全门控**（S0i3 opt-in、零拷贝冷启动熔断，见 `Patches/sched-ecebbb5/`） | lhdswl（基础 `nullarc` 运行时脚本） | MIT |
+| `Components/phxva/`（VCN 解码插件） | `8DF31570…` / `560219AE…` / AV1 decoder | lhdswl `ecebbb5`（VCN 4.0.2 + Zero-Copy v2.1） | MIT；本机默认 `ctl/vcn=decode` |
+| `Components/xingyao14bar-2.0/`（星耀14Bar 2.0） | 2.0.0 `com.xingyao14.xingyaobar` | 基于上游 `apps/WujieBar`（lhdswl）移植定制 | MIT（上游衍生） |
 
 > 逐项“谁修的、功劳归谁”的完整表见 [Docs/18](Docs/18-项目归属与贡献矩阵.md)；许可证全文见 [LICENSES/](LICENSES/) 与 [NOTICE.md](NOTICE.md)。
 
@@ -260,6 +262,6 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 
 ## 9. 版本与下载
 
-- 当前版本：**v1.3**（2026-12-29）—— 见 [CHANGELOG.md](CHANGELOG.md)；发布包与源码快照见 [Releases](https://github.com/yuyufeimike-commits/MECHREVO-Xingyao14-255-780M-macOS-Tahoe-Hackintosh/releases)。
-- 历史：v1.0（首个整合发布）→ v1.1（星耀14Bar 定制 + VCN decode-only）→ v1.2（AC 功耗墙 + ALC256 耳机孔 + S4 部署 + 内屏 HiDPI）→ **v1.3（B79 + PhxS0ix v22.3 + NVMTL v62 修复锁屏白屏 / CLPC+chooseCPU）**。
+- 当前版本：**v1.4**（2026-12-31）—— 见 [CHANGELOG.md](CHANGELOG.md)；发布包与源码快照见 [Releases](https://github.com/yuyufeimike-commits/MECHREVO-Xingyao14-255-780M-macOS-Tahoe-Hackintosh/releases)。
+- 历史：v1.0（首个整合发布）→ v1.1（星耀14Bar 定制 + VCN decode-only）→ v1.2（AC 功耗墙 + ALC256 耳机孔 + S4 部署 + 内屏 HiDPI）→ v1.3（B79 + PhxS0ix v22.3 + NVMTL v62 修复锁屏白屏 / CLPC+chooseCPU）→ **v1.4（macOS 26.7.3/25G342 原地升级 + 上游 ecebbb5 全栈：B85/v22.7/v79 + 合并版 PhxAccel + 星耀14Bar 2.0）**。
 - 安装与回滚按功能分脚本：`Tools/install-efi.sh`、`Tools/install-gpu-stack.sh`、`Patches/hidpi/`、`Patches/sched-b79/`；验证用 `Tools/verify-system.command` 或各 `Patches/*/verify-*.sh`。
