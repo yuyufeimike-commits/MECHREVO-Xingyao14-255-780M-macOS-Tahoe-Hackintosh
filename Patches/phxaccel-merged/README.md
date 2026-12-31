@@ -10,4 +10,6 @@
 
 产物：`Components/PhxAccel.kext`（UUID `51CB6927-…`，430,288 B，ad-hoc 签名），12-31 已在 26.7.3 (25G342) 真机运行：零拷贝开启、`zc_faults=0`、120Hz HiDPI 正常。
 
+**二次加固版（UUID `E5EBE540-…`，2026-12-31 22:38 运行期 fault 复现后）**：修复 `zcOtgLockLocked` ≤10µs 轮询超时后仍裸写 HUBP 表面寄存器的撕裂窗口（详见 Docs/20 附录）。锁未拿到：`zcFlip` 返回 busy 下一帧重试、`zcHomeSoft` 跳过本次切换；产物在 `port-26.7.3/artifacts/PhxAccel-hardened-E5EBE540.kext`，安装脚本 `port-26.7.3/install_hardened_phxaccel.sh`（含备份 + AuxKC 重建），待下次重启部署。
+
 构建：`bash build.sh`（脚本内自动组装 nullarc 基础树 + 上游 harness 头 + MacKernelSDK）。

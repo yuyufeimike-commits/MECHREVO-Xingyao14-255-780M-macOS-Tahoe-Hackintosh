@@ -136,10 +136,8 @@ static uint64_t gZcFbPhys = 0, gZcHomeMc0 = 0, gZcPdAddr = 0;
 static bool gZcCtxInited = false;
 static volatile bool gZcPowerDirty = false;
 static volatile bool gZcGlobalTripped = false;
-static volatile bool gZcPowerDirty = false;   // Issue #3: CTX15 must be re-synced after any display power transition
 static uint32_t zcActiveHeadMaskUnderZcLock();
 static void zcDisableAllHeads();
-static uint32_t zcActiveHeadMaskUnderZcLock();
 
 // The VBL tick. XNU's timer coalescing moves a kernel deadline by up to an eighth of its delay, at most 1 ms, so a
 // 120 Hz tick could land anywhere in the first millisecond after the vblank it stands for. The system-critical urgency
@@ -1202,15 +1200,21 @@ public:
             IOSleep(1);
         }
     }
-    void zcOtgLockLocked(volatile uint32_t *r) const {
+    // Local hardening (2026-12-31, Xingyao14): return whether the OTG master update lock was
+    // actually acquired. The old code polled only 10 x 1us and then wrote HUBP surface registers
+    // anyway -- during CoreDisplay plane reconfiguration (HDR/10-bit swap, 22:38:02 fault) lock
+    // grant can exceed 10us, and unlocked writes tear VMID/ADDR (FAULT_ADDR=0x08000000).
+    bool zcOtgLockLocked(volatile uint32_t *r) const {
         const uint32_t lreg = phxzc::phx_zc_otg_lock_reg(fHead);
-        if (!r || !lreg) return;
+        if (!r || !lreg) return false;
         r[lreg] = phxzc::kOtgLockEnMask;
-        for (unsigned i = 0; i < 10; i++) {
+        for (unsigned i = 0; i < 220; i++) {   // ~220us bounded spin
             const uint32_t v = r[lreg];
-            if (v == 0xFFFFFFFFu || (v & phxzc::kOtgLockStatusMask)) break;
+            if (v == 0xFFFFFFFFu) return false;
+            if (v & phxzc::kOtgLockStatusMask) return true;
             IODelay(1);
         }
+        return false;
     }
     void zcOtgUnlockLocked(volatile uint32_t *r) const {
         const uint32_t lreg = phxzc::phx_zc_otg_lock_reg(fHead);
@@ -1309,13 +1313,16 @@ public:
                 const uint32_t homePitch = (!fHead && fXCur >= 0) ? (kXPitch[fXCur] - 1u) : ((fRowBytes / 4u) - 1u);
                 // Atomically latch VMID=0 + homeMc under OTG_MASTER_UPDATE_LOCK (Issue #3: prevents
                 // torn VMID=15 + homeMc FAULT_ADDR=0x0_08000000 or VMID=0 + high VA white screen).
-                zcOtgLockLocked(r);
+                // Hardening: bounded retry (~1ms) for the home switch; the fault-trip path MUST complete.
+                bool otgHeld = zcOtgLockLocked(r);
+                for (unsigned i = 0; !otgHeld && i < 4; i++) { zcOtgUnlockLocked(r); IODelay(200); otgHeld = zcOtgLockLocked(r); }
                 r[hubpReg(kPitch)]   = homePitch;
                 r[hubpReg(kVmidSet)] = 0u;
                 r[hubpReg(kAddrHi)]  = (uint32_t)((homeMc >> 32) & 0xFFFFu);
                 r[hubpReg(kAddr)]    = (uint32_t)(homeMc & 0xFFFFFFFFu);
                 zcOtgUnlockLocked(r);
                 zcWaitVmid0Locked(r);
+                (void)otgHeld;
             }
             fZcActive = false;
             fZcLastVa = 0;
@@ -1555,9 +1562,11 @@ public:
         }
 
         // 3. Atomic HUBPn flip under OTG_MASTER_UPDATE_LOCK (pitch -> VMID=15 -> ADDR_HI -> ADDR_LO)
+        // Hardening: never write surface registers without the lock actually held -- return busy and
+        // let the next frame retry (invisible at 120Hz) instead of risking a torn VMID15 latch.
         const uint64_t va = kZcVaBase + (uint64_t)(fHead * kZcSlotsPerHead + (unsigned)slot) * kZcSlotBytes;
         const uint32_t pitchReg = (f->pitch / 4u) - 1u;
-        zcOtgLockLocked(r);
+        if (!zcOtgLockLocked(r)) { unlockAll(); return kIOReturnBusy; }
         if (pitchReg != fZcLastPitch) { r[hubpReg(kPitch)] = pitchReg; fZcLastPitch = pitchReg; }
         r[hubpReg(kVmidSet)] = 15u;
         r[hubpReg(kAddrHi)]  = (uint32_t)((va >> 32) & 0xFFFFu);
@@ -1611,7 +1620,16 @@ public:
                     ? ((fXCur >= 0 && fXMc) ? fXMc : gZcHomeMc0)
                     : (gZcHomeMc0 + headVramOff(fHead));
                 const uint32_t homePitch = (!fHead && fXCur >= 0) ? (kXPitch[fXCur] - 1u) : ((fRowBytes / 4u) - 1u);
-                zcOtgLockLocked(r);
+                bool otgHeld = zcOtgLockLocked(r);
+                for (unsigned i = 0; !otgHeld && i < 4; i++) { zcOtgUnlockLocked(r); IODelay(200); otgHeld = zcOtgLockLocked(r); }
+                if (!otgHeld) {
+                    // Never write surface regs unlocked: skip this transient home switch; the next
+                    // call retries. One wrong-format frame beats a torn VMID15+homeMc VM fault.
+                    PFBLOG("zerocopy: home-soft skipped, OTG lock not granted (head %u)", fHead);
+                    IOLockUnlock(gZcLock);
+                    if (!fHead && fXLock) IOLockUnlock(fXLock);
+                    return;
+                }
                 r[hubpReg(kPitch)]   = homePitch;
                 r[hubpReg(kVmidSet)] = 0u;
                 r[hubpReg(kAddrHi)]  = (uint32_t)((homeMc >> 32) & 0xFFFFu);
