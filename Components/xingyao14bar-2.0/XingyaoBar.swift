@@ -1578,7 +1578,12 @@ final class TelemetryCardView: NSView {
         }
         gridLabels[3][1].stringValue = battStr
 
-        let eppText = t.cppcEnabled == 1 ? "EPP \(t.cppcEpp)" : "CPPC关"
+        let eppText: String
+        if t.clpcMode == 2 {
+            eppText = "EPP=CLPC(\(ControlBridge.read("clpc") ?? "auto"))"
+        } else {
+            eppText = t.cppcEnabled == 1 ? "EPP \(t.cppcEpp)" : "CPPC关"
+        }
         let boostText = t.cppcBoost == 1 ? "睿频开" : "睿频关"
         let hzInt = Int(round(t.displayHz))
         gridLabels[4][1].stringValue = "\(t.displayWidth)×\(t.displayHeight) @ \(hzInt)Hz · \(eppText) \(boostText)"
@@ -2307,7 +2312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
         let curTier = ControlBridge.read("power-tier") ?? "off"
         let superSaverOn = (curTier == "10")
-        presetEcoItem.state = !superSaverOn && (curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
+        presetEcoItem.state = (superSaverOn || ((curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent")) ? .on : .off
         presetBalItem.state = !superSaverOn && (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
         presetPerfItem.state = !superSaverOn && (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
         superSaverItem.state = superSaverOn ? .on : .off
@@ -2340,9 +2345,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // 2027-01-01 交互修正：预设不再写 cppc-mode（CLPC 开着时它不生效、勾选还打架）。
     // 三档预设 = 白苹果内核调度（CLPC）三档 profile，保证“预设 = 白苹果档位”同一套状态。
     @objc private func applyPresetEco() {
+        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "eco")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "0")
+        ControlBridge.write("ecore", "auto")
+        ControlBridge.write("idle-cstate", "auto")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "silent")
         _ = setRefreshRate(targetHz: 60.0)
