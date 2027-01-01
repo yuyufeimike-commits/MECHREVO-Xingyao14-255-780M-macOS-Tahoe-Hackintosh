@@ -918,7 +918,7 @@ while [ "$PHX_EXITING" -eq 0 ]; do
       read -r tier_req < "${CTL}/power-tier" || true
     fi
     case "$tier_req" in
-      10|15|28) ;;
+      8|10|15|28) ;;
       *) tier_req="" ;;
     esac
     if [[ "$tier_req" != "$last_tier" ]]; then
@@ -946,6 +946,7 @@ while [ "$PHX_EXITING" -eq 0 ]; do
         # tier 最后下发：10W 超省 / 15W 平衡 / 28W 性能（STAPM/SlowPPT/FastPPT/tau/P3T）
         if [[ -n "$tier_req" ]]; then
           case "$tier_req" in
+            8)  t14=8000;  t16=8000;  t15=10000; t18=40; t17=5; t20=32000 ;;
             10) t14=10000; t16=10000; t15=12000; t18=40; t17=5; t20=40000 ;;
             15) t14=15000; t16=25000; t15=30000; t18=28; t17=5; t20=120000 ;;
             28) t14=28000; t16=35000; t15=45000; t18=50; t17=5; t20=150000 ;;

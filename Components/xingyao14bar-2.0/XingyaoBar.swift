@@ -1684,6 +1684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var presetBalItem: NSMenuItem!
     private var presetPerfItem: NSMenuItem!
     private var superSaverItem: NSMenuItem!
+    private var superSaver8Item: NSMenuItem!
 
     private var clpcStatusItem: NSMenuItem!
     private var clpcItems: [String: NSMenuItem] = [:]
@@ -1856,6 +1857,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         superSaverItem = NSMenuItem(title: "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver), keyEquivalent: "")
         superSaverItem.target = self
         menu.addItem(superSaverItem)
+
+        superSaver8Item = NSMenuItem(title: "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver8), keyEquivalent: "")
+        superSaver8Item.target = self
+        menu.addItem(superSaver8Item)
 
         menu.addItem(.separator())
 
@@ -2321,14 +2326,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
         let curTier = ControlBridge.read("power-tier") ?? "off"
-        let superSaverOn = (curTier == "10")
+        let superSaver10On = (curTier == "10")
+        let superSaver8On = (curTier == "8")
+        let superSaverOn = superSaver10On || superSaver8On
         presetEcoItem.state = (superSaverOn || ((curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent")) ? .on : .off
         presetBalItem.state = !superSaverOn && (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
         presetPerfItem.state = !superSaverOn && (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
-        superSaverItem.state = superSaverOn ? .on : .off
-        superSaverItem.title = superSaverOn
+        superSaverItem.state = superSaver10On ? .on : .off
+        superSaverItem.title = superSaver10On
             ? "🌙 超级省电续航已开启（点按恢复智能均衡）"
             : "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
+        superSaver8Item.state = superSaver8On ? .on : .off
+        superSaver8Item.title = superSaver8On
+            ? "🌙❄️ 极限续航已开启（点按恢复智能均衡）"
+            : "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
@@ -2428,12 +2439,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// 关睿频 + GPU 800MHz + 深度 C2/CC6 空闲。CLPC per-thread QoS/优选核/空闲零WRMSR 全保留。
     /// 恢复：点 ⚖️ 智能均衡（清 tier + ecore/idle-cstate 回 auto）。
     @objc private func applySuperSaver() {
-        if (ControlBridge.read("power-tier") ?? "off") == "10" {
-            // 已在超级省电 → 再点 = 恢复默认均衡
+        applySuperSaverTier("10")
+    }
+
+    @objc private func applySuperSaver8() {
+        applySuperSaverTier("8")
+    }
+
+    private func applySuperSaverTier(_ tier: String) {
+        if (ControlBridge.read("power-tier") ?? "off") == tier {
+            // 已在该档 → 再点 = 恢复默认均衡
             applyPresetBalanced()
             return
         }
-        ControlBridge.write("power-tier", "10")
+        ControlBridge.write("power-tier", tier)
         ControlBridge.write("clpc", "eco")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "0")
