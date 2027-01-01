@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v1.5 — 2027-01-02（5 档 RSMU 软件功耗墙 6/8/10/15/28W + 超省电续航三档 + 开机加速序列 + daemon 自愈 + 星耀14Bar 2.1 + 关闭 S4 休眠）
+
+### 新增 / 完成
+
+- **RSMU 软件功耗墙 5 档**（`ctl/power-tier` = 6 / 8 / 10 / 15 / 28W）：daemon 经 `debug.phxs0ix_rsmu_send` 下发 STAPM/SPPT/FPPT/tau/P3T，**在 AC profile 末尾 0x11 电源源通知之后最后写入**（击败 EC/ALIB 把限值重套回 35W 的行为）。实测满载钳位：6W→6.0W、8W→6.0–8.3W、10W→6.6–10.3W。
+- **超省电续航三档（Bar 一键）**：🌙 超级省电续航 10W / 🌙❄️ 极限续航 8W / 🌙❄️❄️ 极寒续航 6W = 硬墙 + 白苹果内核 eco 调度（CLPC per-thread QoS EPP、pmChooseCPU 优选核、idle_epp=-1）+ 6 全速核 + 2 深闲 E 核(cap84) + 关睿频 + GPU 800MHz + 深度 C2/CC6 + 60Hz；再点恢复智能均衡。8W 重载实测比 10W 慢 1.78×（墙真实生效），桌面 UI 流畅度无差异（CLPC 按 QoS 保前台）。
+- **开机加速序列**（daemon §0b，冷启动一次，boottime 标记）：等 WindowServer 出现 → 满血 5s（FPPT 75W + GPU 2700 + 睿频）→ 均衡 30s（SPL15/SPPT25/FPPT30W + GPU 1200）→ 主循环接管默认档。
+- **daemon 自愈**：AC/DC 每 60s 全量重申 profile+54W+tier；发送失败 3 次冷却 10 tick；AC 强制 54W 覆盖（修复电池→AC 热插后 CPU 被压 1.3GHz 的问题）。
+- **星耀14Bar 2.1（`com.xingyao14.xingyaobar`）**：库仑计电量（电流积分，绕开 EC RSOC 冻结；冻结或偏差≥4% 显示 ≈NN%(EC表MM%) + 估算剩余时间）；预设/子菜单勾选与 ctl 全同步；遥测 EPP 在 CLPC 接管时显示 `EPP=CLPC(eco)`；LaunchAgent `ProcessType=Interactive` + `Nice=-20` 由 launchd 托管（实测 NI -20 / PRI 37）；UserDefaults 持久化节流（3s→60s/15mAh）；6W/8W/10W 菜单项与互斥勾选。
+- **关闭 S4 休眠**：`pmset -a hibernatemode 0 standby 0 autopoweroff 0`；EFI 停用 `SSDT-S3-FAKE.aml` 与 `PhxSleepPolicy.kext`，`HibernateMode=None`、`DiscardHibernateMap=False`；删除 `/var/vm/sleepimage`。
+- **功耗遥测与归因**：Bar 主瓦数用 SMU 整芯（PMFW 真值）；实测静置 8–9.9W 来自真实后台（Chrome/Electron/WindowServer），自家组件仅 daemon 2.2% + Bar <1% CPU。
+
+### 上游参考
+
+- 调度/驱动基线仍为上游 [`lhdswl/mechrevo-wujie14-macos-tahoe`](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `main @ ecebbb5`（PhxBringup B85 / PhxS0ix v22.7 / NVMTL v79 / VCN 4.0.2 / phxcppcd / apps/WujieBar）；根上游 [luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)、[nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)（PolyForm NC）、[retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)。
+- v1.5 增量中：功耗墙/开机序列/daemon 自愈/库仑计/休眠拆除/Bar 2.1 定制为**本仓库原创**；CLPC/ecore/chooseCPU/RSMU 邮箱能力来自上游内核。详见 [Docs/23](Docs/23-省电调度与星耀14Bar2.1.md)。
+
 ## v1.4 — 2026-12-31（macOS 26.7.3/25G342 原地升级 + 上游 ecebbb5 全栈移植 + 星耀14Bar 2.0 + 关机白屏/功耗墙修复）
 
 ### 新增 / 完成

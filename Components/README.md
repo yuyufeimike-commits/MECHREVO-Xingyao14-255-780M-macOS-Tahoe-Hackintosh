@@ -8,7 +8,7 @@
 | `NVMTLDriver.bundle/` | `PhxGPU/Native/NVMTLDriver.bundle`，并让 `/Library/GPUBundles/NVMTLDriver.bundle` 指向它 | **v1.4 已同步上游 v79**（`4BF6DDCC…`，lhdswl ecebbb5，含 v69–v79 全部修复）；v1.3 系统层为 v62（`B0357A13`，见 Docs/17），v1.1 历史快照 M9E 已被 v79 取代 |
 | `gpu-boot/` | `/Users/Shared/gpu/` | `phxboot.sh`、`kinst.sh`、`full.sh`、`bringup5.sh`、`phxcppcd.sh`（星耀14 定制：默认 `vcn=decode`、VCN 卡死 repair 报需重启；**v1.3 起 phxboot/full 用上游 9cf7cda 版、phxcppcd 用上游 9cf7cda + S0i3 opt-in 修订**）、`verify_native_metal_release.sh`、`phxctl/{mesboot,phxctl,phx_av1}` |
 | `xingyao14bar/` | `/Applications/WujieBar.app` + 登录自启 | 定制版 **星耀14Bar 1.1.0**（迭代至 1.3.6）：`WujieBar.swift` 源码、`WujieBar.app`、`build.sh`、说明（删除 S0i3/60Hz/pmwatch，健康检查 6 项，VCN/MMHUB 增强）；**v1.4 起停用**（保留存档） |
-| `xingyao14bar-2.0/` | `/Applications/XingyaoBar.app` + 登录自启 | **v1.4 星耀14Bar 2.0**：基于上游 `apps/WujieBar @ ecebbb5` 移植定制（BundleID `com.xingyao14.xingyaobar`），源码 `XingyaoBar.swift`、`build.sh`、`LaunchAgent`、README；删除 S0i3/外接屏/DRR/软件 ProMotion/pmwatch，内屏 120Hz HiDPI 体检 |
+| `xingyao14bar-2.0/` | `/Applications/XingyaoBar.app` + 登录自启 | **v1.5 星耀14Bar 2.1**（2.1.0 build 2）：基于上游 `apps/WujieBar @ ecebbb5` 移植定制（BundleID `com.xingyao14.xingyaobar`）；6W/8W/10W 超省电续航项、库仑计电量、勾选全同步、EPP=CLPC 遥测、LaunchAgent `Interactive + Nice -20`、持久化节流；删除 S0i3/外接屏/DRR/软件 ProMotion/pmwatch |
 | `phxva/` | `PhxGPU/`（`PhxVADriver`、`AMDRadeonVADriver2`、`PhxAV1VideoDecoder`） | **v1.4 上游 ecebbb5 VCN 解码插件**（`8DF31570`/`560219AE`/AV1 decoder）；本机保持 `ctl/vcn=decode`（`phxva-no-enc` 门禁），硬编并发卡死未解除 |
 | `LaunchDaemons/local.phxboot.plist` | `/Library/LaunchDaemons/` | 开机拉起 `phxboot.sh` |
 | `LaunchDaemons/local.phxcppcd.plist` | `/Library/LaunchDaemons/` | 常驻 `phxcppcd.sh`（CPPC/EPP/GPU/GFXOFF/零拷贝/VCN 控制桥） |

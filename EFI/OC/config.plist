@@ -66,7 +66,7 @@
 				<key>Comment</key>
 				<string>SSDT-S3-FAKE (fake _S3 for S4-only firmware)</string>
 				<key>Enabled</key>
-				<true/>
+				<false/>
 				<key>Path</key>
 				<string>SSDT-S3-FAKE.aml</string>
 			</dict>
@@ -447,7 +447,7 @@
 			<key>DisableVariableWrite</key>
 			<false/>
 			<key>DiscardHibernateMap</key>
-			<true/>
+			<false/>
 			<key>EnableSafeModeSlide</key>
 			<true/>
 			<key>EnableWriteUnprotector</key>
@@ -527,7 +527,7 @@
 				<key>Comment</key>
 				<string>PhxSleepPolicy: force S4 hibernate policy (no S3 firmware)</string>
 				<key>Enabled</key>
-				<true/>
+				<false/>
 				<key>ExecutablePath</key>
 				<string>Contents/MacOS/PhxSleepPolicy</string>
 				<key>MaxKernel</key>
@@ -2152,7 +2152,7 @@
 			<key>ConsoleAttributes</key>
 			<integer>0</integer>
 			<key>HibernateMode</key>
-			<string>Auto</string>
+			<string>None</string>
 			<key>HibernateSkipsPicker</key>
 			<false/>
 			<key>HideAuxiliary</key>

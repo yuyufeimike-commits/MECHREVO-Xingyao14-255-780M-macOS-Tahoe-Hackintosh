@@ -21,6 +21,8 @@
 > 系统：macOS Tahoe **26.7.3（25G342）** x86_64（v1.4 由 26.6.2/25G83 原地升级，历史记录见 Docs/22）· OpenCore **1.0.8（REL-108）** · SMBIOS `MacBookPro16,1`
 > 状态：**已在本机实测可用**（内屏原生 **2880×1800 @ 120Hz**、HiDPI 1440×900、原生亮度调节、**开机锁屏白屏已修复（v1.3）**、Wi-Fi + 隔空投送 AWDL/BLE、蓝牙、音频、触控板、电池、原生 Metal 3（v62）、VCN 4.0.2 + AV1 硬解、星耀14Bar 定制菜单栏）
 
+> 🆕 **v1.5 亮点**（详见 [Docs/23](Docs/23-省电调度与星耀14Bar2.1.md)）：**6/8/10/15/28W 五档 RSMU 软件功耗墙**、**超级省电续航（10W）/ 极限续航（8W）/ 极寒续航（6W）**（硬墙 + 白苹果内核 CLPC eco + 6 全速核 + 2 深闲 E 核 + 关睿频 + GPU 800MHz + C2/CC6 + 60Hz）、**开机加速序列**（WindowServer 满血 5s → 均衡 30s → 默认档）、daemon 自愈（60s 重申 + 退避）、**星耀14Bar 2.1**（库仑计电量 / 勾选全同步 / LaunchAgent Nice -20）、**S4 休眠已关闭**。
+
 > ⚠️ **先读 [DISCLAIMER.md](DISCLAIMER.md)（免责声明）**。
 > ⚠️ **本仓库的 `EFI/OC/config.plist` 已脱敏**：`SystemSerialNumber` / `MLB` / `SystemUUID` / `ROM` 全部是占位符，直接使用前必须生成自己的 MacBookPro16,1 三码并回填，否则 Apple 服务不可用或异常。本仓库不包含任何人的真实序列号、Apple ID、Wi-Fi 密码、蓝牙地址或日志。
 
@@ -262,6 +264,6 @@ GFXOFF:   开关与 SMU 握手有效（allows/wakes 各约 550 次）；120Hz �
 
 ## 9. 版本与下载
 
-- 当前版本：**v1.4**（2026-12-31）—— 见 [CHANGELOG.md](CHANGELOG.md)；发布包与源码快照见 [Releases](https://github.com/yuyufeimike-commits/MECHREVO-Xingyao14-255-780M-macOS-Tahoe-Hackintosh/releases)。
-- 历史：v1.0（首个整合发布）→ v1.1（星耀14Bar 定制 + VCN decode-only）→ v1.2（AC 功耗墙 + ALC256 耳机孔 + S4 部署 + 内屏 HiDPI）→ v1.3（B79 + PhxS0ix v22.3 + NVMTL v62 修复锁屏白屏 / CLPC+chooseCPU）→ **v1.4（macOS 26.7.3/25G342 原地升级 + 上游 ecebbb5 全栈：B85/v22.7/v79 + 合并版 PhxAccel + 星耀14Bar 2.0）**。
+- 当前版本：**v1.5**（2027-01-02）—— 见 [CHANGELOG.md](CHANGELOG.md)；发布包与源码快照见 [Releases](https://github.com/yuyufeimike-commits/MECHREVO-Xingyao14-255-780M-macOS-Tahoe-Hackintosh/releases)。
+- 历史：v1.0（首个整合发布）→ v1.1（星耀14Bar 定制 + VCN decode-only）→ v1.2（AC 功耗墙 + ALC256 耳机孔 + S4 部署 + 内屏 HiDPI）→ v1.3（B79 + PhxS0ix v22.3 + NVMTL v62 修复锁屏白屏 / CLPC+chooseCPU）→ v1.4（macOS 26.7.3/25G342 原地升级 + 上游 ecebbb5 全栈：B85/v22.7/v79 + 合并版 PhxAccel + 星耀14Bar 2.0）→ **v1.5（5 档 RSMU 功耗墙 6/8/10/15/28W + 超省电续航三档 + 开机加速序列 + daemon 自愈 + 星耀14Bar 2.1 + 关闭 S4 休眠）**。
 - 安装与回滚按功能分脚本：`Tools/install-efi.sh`、`Tools/install-gpu-stack.sh`、`Patches/hidpi/`、`Patches/sched-b79/`；验证用 `Tools/verify-system.command` 或各 `Patches/*/verify-*.sh`。
