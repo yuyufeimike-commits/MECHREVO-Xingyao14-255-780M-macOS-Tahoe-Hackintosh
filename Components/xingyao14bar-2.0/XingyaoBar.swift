@@ -1685,6 +1685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var presetPerfItem: NSMenuItem!
     private var superSaverItem: NSMenuItem!
     private var superSaver8Item: NSMenuItem!
+    private var superSaver6Item: NSMenuItem!
 
     private var clpcStatusItem: NSMenuItem!
     private var clpcItems: [String: NSMenuItem] = [:]
@@ -1861,6 +1862,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         superSaver8Item = NSMenuItem(title: "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver8), keyEquivalent: "")
         superSaver8Item.target = self
         menu.addItem(superSaver8Item)
+
+        superSaver6Item = NSMenuItem(title: "🌙❄️❄️ 极寒续航（6W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver6), keyEquivalent: "")
+        superSaver6Item.target = self
+        menu.addItem(superSaver6Item)
 
         menu.addItem(.separator())
 
@@ -2328,7 +2333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let curTier = ControlBridge.read("power-tier") ?? "off"
         let superSaver10On = (curTier == "10")
         let superSaver8On = (curTier == "8")
-        let superSaverOn = superSaver10On || superSaver8On
+        let superSaver6On = (curTier == "6")
+        let superSaverOn = superSaver10On || superSaver8On || superSaver6On
         presetEcoItem.state = (superSaverOn || ((curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent")) ? .on : .off
         presetBalItem.state = !superSaverOn && (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
         presetPerfItem.state = !superSaverOn && (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
@@ -2340,6 +2346,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         superSaver8Item.title = superSaver8On
             ? "🌙❄️ 极限续航已开启（点按恢复智能均衡）"
             : "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
+        superSaver6Item.state = superSaver6On ? .on : .off
+        superSaver6Item.title = superSaver6On
+            ? "🌙❄️❄️ 极寒续航已开启（点按恢复智能均衡）"
+            : "🌙❄️❄️ 极寒续航（6W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
@@ -2444,6 +2454,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func applySuperSaver8() {
         applySuperSaverTier("8")
+    }
+
+    @objc private func applySuperSaver6() {
+        applySuperSaverTier("6")
     }
 
     private func applySuperSaverTier(_ tier: String) {
