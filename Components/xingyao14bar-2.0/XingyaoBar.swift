@@ -1567,7 +1567,9 @@ final class TelemetryCardView: NSView {
             }
             let sysDiff = (t.battSysPct > 0 && t.battSysPct != t.battPct) ? " (系\(t.battSysPct)%)" : ""
             let pctStr: String
-            if t.battGaugeFrozen && t.battCoulombPct >= 0 {
+            // EC 表冻结 或 与库仑计积分偏差 ≥4% 时，以库仑计为准（标注 EC 表原值）
+            let pctDiverge = t.battCoulombPct >= 0 && abs(t.battCoulombPct - Double(t.battPct)) >= 4.0
+            if (t.battGaugeFrozen || pctDiverge) && t.battCoulombPct >= 0 {
                 pctStr = "≈\(Int(t.battCoulombPct.rounded()))%(EC表\(t.battPct)%)"
             } else {
                 pctStr = "\(t.battPct)%"
@@ -2132,7 +2134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .powerAndBattery:
             wantPos = .imageLeading
             let titlePct: String
-            if latest.battGaugeFrozen && latest.battCoulombPct >= 0 {
+            let titleDiverge = latest.battCoulombPct >= 0 && abs(latest.battCoulombPct - Double(latest.battPct)) >= 4.0
+            if (latest.battGaugeFrozen || titleDiverge) && latest.battCoulombPct >= 0 {
                 titlePct = String(format: "≈%d%%", Int(latest.battCoulombPct.rounded()))
             } else {
                 titlePct = String(format: "%d%%", latest.battPct)
