@@ -100,6 +100,9 @@ last_awdl=""
 last_ax200_aspm=""
 last_irq_fence=""
 last_rsmu=""
+last_tier=""
+rsmu_fail=0
+rsmu_cool=0
 last_rsmu_sleeps=""
 rsmu_wake_defer=0
 rsmu_pending=0
@@ -159,6 +162,40 @@ probe_sysctls() {
   [[ "$all_keys" == *"debug.phxs0ix_rsmu_send:"* ]] && has_rsmu=1
   [[ "$all_keys" == *"debug.phxs0ix_clpc_therm_c:"* ]] && has_therm_clpc=1
 }
+
+
+# ---- 0b. Boot Acceleration Sequence (Xingyao14 2027-01-01) ----
+# 冷启动一次：WindowServer 启动阶段满血 5s 加速开机 -> 均衡档 30s 加速登录/app 拉起 -> 主循环接管默认档。
+# boottime 标记防止手动 kickstart 重跑；整个序列结束前主循环不启动，ctl 不参与（避免互相打架）。
+BOOTSEQ_FILE="/var/db/phxcppcd.bootseq"
+CUR_BOOT="${BOOT_SEC}"
+STORED_BOOT=""
+[[ -r "$BOOTSEQ_FILE" ]] && read -r STORED_BOOT < "$BOOTSEQ_FILE" 2>/dev/null || true
+if [[ "$CUR_BOOT" != "$STORED_BOOT" ]]; then
+  echo "$CUR_BOOT" > "$BOOTSEQ_FILE" 2>/dev/null || true
+  # 等 WindowServer（最多 120s；开机早期 GPU bringup 未完成时 sysctl 写入失败会被 || true 吞掉）
+  for _bq in $(seq 1 60); do
+    if pgrep -xq WindowServer >/dev/null 2>&1; then break; fi
+    sleep 2
+  done
+  # Phase 1: 满血 5s（FPPT 75W + STAPM/SPPT 54W + GPU max 2700 + 睿频）
+  sysctl -w debug.phxs0ix_rsmu_send="0x15 75000" >/dev/null 2>&1 || true
+  sysctl -w debug.phxs0ix_rsmu_send="0x14 54000" >/dev/null 2>&1 || true
+  sysctl -w debug.phxs0ix_rsmu_send="0x16 54000" >/dev/null 2>&1 || true
+  sysctl -w debug.phx_cppc_boost=1  >/dev/null 2>&1 || true
+  sysctl -w debug.phx_pm_mode=0     >/dev/null 2>&1 || true
+  sysctl -w debug.phx_pm_gfx_max=2700 >/dev/null 2>&1 || true
+  sleep 5
+  # Phase 2: 均衡 30s（SPL15W/SPPT25W/FPPT30W + GPU eco 1200）
+  sysctl -w debug.phxs0ix_rsmu_send="0x14 15000" >/dev/null 2>&1 || true
+  sysctl -w debug.phxs0ix_rsmu_send="0x16 25000" >/dev/null 2>&1 || true
+  sysctl -w debug.phxs0ix_rsmu_send="0x15 30000" >/dev/null 2>&1 || true
+  sysctl -w debug.phxs0ix_rsmu_send="0x18 28"    >/dev/null 2>&1 || true
+  sysctl -w debug.phx_pm_mode=2      >/dev/null 2>&1 || true
+  sysctl -w debug.phx_pm_gfx_max=1200 >/dev/null 2>&1 || true
+  sleep 30
+fi
+# Phase 3: 默认档 —— 主循环首个 RSMU tick 重发 profile/54W/tier 覆盖，自动回到 ctl 配置的默认状态。
 
 while [ "$PHX_EXITING" -eq 0 ]; do
   # Check AC/Battery every 4 ticks (~8s with 2s loop) or on first iteration
@@ -864,11 +901,28 @@ while [ "$PHX_EXITING" -eq 0 ]; do
     elif [[ "$rsmu_wake_defer" -gt 0 ]]; then
       rsmu_wake_defer=$((rsmu_wake_defer - 1))
     else
-      # 2027-01-01: EC/ACPI THMM(1) can overwrite AC limits with Balance 15W/30W/25W after boot;
-      # re-assert the AC 54W profile every 30 ticks (~60s) while on AC.
-      if [[ "$rsmu_target" == "ac" || "$rsmu_target" == "auto:ac" ]] && [[ $((tick % 30)) -eq 0 ]]; then
+      # 2027-01-01 (Xingyao14): EC/ACPI THMM/ALIB 会在开机后把限值改写回 Balance 档；改为
+      # AC/DC 任何电源档都每 30 tick (~60s) 全量重申 profile+54W+tier，自愈任何被盖写的状态。
+      if [[ $((tick % 30)) -eq 0 ]]; then
         rsmu_pending=1
       fi
+      # 邮箱忙风暴（EC/ALIB 争用）退避：连续失败 3 次后冷却 10 tick 再试，避免 2s 一次狂打。
+      if [[ "$rsmu_cool" -gt 0 ]]; then
+        rsmu_cool=$((rsmu_cool - 1))
+        rsmu_pending=0
+      fi
+    fi
+    # ---- 12b. Software Power Tier 10/15/28W (ctl/power-tier; Xingyao14) ----
+    tier_req=""
+    if [[ -r "${CTL}/power-tier" ]]; then
+      read -r tier_req < "${CTL}/power-tier" || true
+    fi
+    case "$tier_req" in
+      10|15|28) ;;
+      *) tier_req="" ;;
+    esac
+    if [[ "$tier_req" != "$last_tier" ]]; then
+      rsmu_pending=1
     fi
     if [[ "$rsmu_target" != "off" && "$rsmu_wake_defer" -eq 0 && ( "$rsmu_target" != "$last_rsmu" || "$rsmu_pending" -eq 1 ) ]]; then
       # Kernel PhxS0ix v21.5+ is a pure no-op (zero SMN/RSMU I/O) on auto:ac when dc_dirty==0,
@@ -889,8 +943,24 @@ while [ "$PHX_EXITING" -eq 0 ]; do
           sysctl -w "debug.phxs0ix_rsmu_send=0x16 54000" >/dev/null 2>&1 || true
           sysctl -w "debug.phxs0ix_rsmu_send=0x15 54000" >/dev/null 2>&1 || true
         fi
+        # tier 最后下发：10W 超省 / 15W 平衡 / 28W 性能（STAPM/SlowPPT/FastPPT/tau/P3T）
+        if [[ -n "$tier_req" ]]; then
+          case "$tier_req" in
+            10) t14=10000; t16=10000; t15=12000; t18=40; t17=5; t20=40000 ;;
+            15) t14=15000; t16=25000; t15=30000; t18=28; t17=5; t20=120000 ;;
+            28) t14=28000; t16=35000; t15=45000; t18=50; t17=5; t20=150000 ;;
+          esac
+          for _tp in "0x14 $t14" "0x16 $t16" "0x15 $t15" "0x18 $t18" "0x17 $t17" "0x20 $t20"; do
+            sysctl -w "debug.phxs0ix_rsmu_send=$_tp" >/dev/null 2>&1 || true
+          done
+          last_tier="$tier_req"
+        else
+          last_tier=""
+        fi
       else
         rsmu_pending=1
+        rsmu_fail=$((rsmu_fail + 1))
+        if [[ "$rsmu_fail" -ge 3 ]]; then rsmu_cool=10; rsmu_fail=0; fi
       fi
     fi
   fi

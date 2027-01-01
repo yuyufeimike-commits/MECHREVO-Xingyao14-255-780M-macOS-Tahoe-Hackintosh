@@ -155,6 +155,8 @@ struct Telemetry {
     var battWatts: Double = 0
     var battMa: Int64 = 0
     var battGaugeFrozen: Bool = false
+    var battCoulombPct: Double = -1
+    var battCoulombRemMin: Int = 0
     var battTimeRemMin: Int = -1
 
     // Network / AirDrop
@@ -246,6 +248,10 @@ func isInterfaceUp(_ target: String) -> Bool {
 // 星耀14 EC 电量表冻结检测状态（见 readBattery 尾部注释）
 fileprivate var gaugeFrozenPct: Int = -1
 fileprivate var gaugeFrozenSince: TimeInterval = 0
+// 库仑计：EC RSOC 冻结时用电流积分估算真实容量（放电消耗 mAh 持久化；AC 未充电=满充归零）
+fileprivate var coulombMaxCapMah: Int = 0
+fileprivate var lastCoulombTs: TimeInterval = 0
+fileprivate var coulombEmaMa: Double = 0
 
 func readBattery(into t: inout Telemetry) {
     if let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -314,6 +320,31 @@ func readBattery(into t: inout Telemetry) {
         gaugeFrozenPct = t.battPct
         gaugeFrozenSince = 0
         t.battGaugeFrozen = false
+    }
+
+    // 库仑计估计：EC 电量表冻结时的真实电量来源（积分 InstantAmperage，AC 满充归零）
+    if let cap = dict["MaxCapacity"] as? Int, cap > 0 { coulombMaxCapMah = cap }
+    let nowTs = Date().timeIntervalSinceReferenceDate
+    if rawMa != 0 && coulombMaxCapMah > 0 {
+        coulombEmaMa = coulombEmaMa == 0 ? Double(abs(rawMa)) : coulombEmaMa * 0.9 + Double(abs(rawMa)) * 0.1
+        if lastCoulombTs > 0 {
+            let dt = nowTs - lastCoulombTs
+            if dt > 0, dt < 180 {
+                var used = UserDefaults.standard.double(forKey: "xingyaoCoulombUsedMah")
+                used += Double(-rawMa) * dt / 3600.0          // 放电(rawMa<0)=+消耗；充电=回充
+                if t.battExternal && !t.battCharging { used = 0 } // AC 已满/未充电 → 基线归零
+                used = min(max(used, 0), Double(coulombMaxCapMah))
+                UserDefaults.standard.set(used, forKey: "xingyaoCoulombUsedMah")
+                t.battCoulombPct = 100.0 * (1.0 - used / Double(coulombMaxCapMah))
+                if t.battGaugeFrozen && !t.battExternal && coulombEmaMa > 80 {
+                    t.battCoulombRemMin = Int((t.battCoulombPct / 100.0 * Double(coulombMaxCapMah)) / (coulombEmaMa / 1000.0) * 60.0)
+                    t.battTimeRemMin = min(max(t.battCoulombRemMin, 1), 1200)
+                }
+            }
+        }
+        lastCoulombTs = nowTs
+    } else {
+        lastCoulombTs = 0
     }
 }
 
@@ -1535,7 +1566,13 @@ final class TelemetryCardView: NSView {
                 remStr = String(format: " (%d:%02d)", h, m)
             }
             let sysDiff = (t.battSysPct > 0 && t.battSysPct != t.battPct) ? " (系\(t.battSysPct)%)" : ""
-            battStr = "\(stateIcon) \(t.battPct)%\(sysDiff)\(frozenStr)\(wStr)\(aStr)\(remStr)"
+            let pctStr: String
+            if t.battGaugeFrozen && t.battCoulombPct >= 0 {
+                pctStr = "≈\(Int(t.battCoulombPct.rounded()))%(EC表\(t.battPct)%)"
+            } else {
+                pctStr = "\(t.battPct)%"
+            }
+            battStr = "\(stateIcon) \(pctStr)\(sysDiff)\(frozenStr)\(wStr)\(aStr)\(remStr)"
         }
         gridLabels[3][1].stringValue = battStr
 
@@ -1629,6 +1666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var presetEcoItem: NSMenuItem!
     private var presetBalItem: NSMenuItem!
     private var presetPerfItem: NSMenuItem!
+    private var superSaverItem: NSMenuItem!
 
     private var clpcStatusItem: NSMenuItem!
     private var clpcItems: [String: NSMenuItem] = [:]
@@ -1797,6 +1835,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presetPerfItem = NSMenuItem(title: "🚀 满血性能（白苹果 sprint + 睿频 + 满频 + 120Hz）", action: #selector(applyPresetPerf), keyEquivalent: "")
         presetPerfItem.target = self
         menu.addItem(presetPerfItem)
+
+        superSaverItem = NSMenuItem(title: "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver), keyEquivalent: "")
+        superSaverItem.target = self
+        menu.addItem(superSaverItem)
 
         menu.addItem(.separator())
 
@@ -2089,7 +2131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch titleStyle {
         case .powerAndBattery:
             wantPos = .imageLeading
-            wantTitle = String(format: " %.1fW %@%d%%%@%@", liveW, chgTag, latest.battPct, vcnBadge, warnBadge)
+            let titlePct: String
+            if latest.battGaugeFrozen && latest.battCoulombPct >= 0 {
+                titlePct = String(format: "≈%d%%", Int(latest.battCoulombPct.rounded()))
+            } else {
+                titlePct = String(format: "%d%%", latest.battPct)
+            }
+            wantTitle = String(format: " %.1fW %@%@%@%@", liveW, chgTag, titlePct, vcnBadge, warnBadge)
         case .powerAndVcn:
             wantPos = .imageLeading
             if latest.vcnActive {
@@ -2254,9 +2302,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
-        presetEcoItem.state = (curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
-        presetBalItem.state = (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
-        presetPerfItem.state = (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
+        let curTier = ControlBridge.read("power-tier") ?? "off"
+        let superSaverOn = (curTier == "10")
+        presetEcoItem.state = !superSaverOn && (curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
+        presetBalItem.state = !superSaverOn && (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
+        presetPerfItem.state = !superSaverOn && (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
+        superSaverItem.state = superSaverOn ? .on : .off
+        superSaverItem.title = superSaverOn
+            ? "🌙 超级省电续航已开启（点按恢复智能均衡）"
+            : "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
@@ -2293,9 +2347,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetBalanced() {
+        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "auto")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
+        ControlBridge.write("ecore", "auto")
+        ControlBridge.write("idle-cstate", "auto")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "eco")
         _ = setRefreshRate(targetHz: 120.0)
@@ -2334,12 +2391,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetPerf() {
+        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "sprint")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
+        ControlBridge.write("ecore", "auto")
+        ControlBridge.write("idle-cstate", "auto")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "max")
         _ = setRefreshRate(targetHz: 120.0)
+        scheduleQuickRefresh()
+    }
+
+    /// 🌙 超级省电续航：10W RSMU 硬墙 + 白苹果内核 eco 调度 + 6 全速核 + 2 深闲 E 核(cap84) +
+    /// 关睿频 + GPU 800MHz + 深度 C2/CC6 空闲。CLPC per-thread QoS/优选核/空闲零WRMSR 全保留。
+    /// 恢复：点 ⚖️ 智能均衡（清 tier + ecore/idle-cstate 回 auto）。
+    @objc private func applySuperSaver() {
+        if (ControlBridge.read("power-tier") ?? "off") == "10" {
+            // 已在超级省电 → 再点 = 恢复默认均衡
+            applyPresetBalanced()
+            return
+        }
+        ControlBridge.write("power-tier", "10")
+        ControlBridge.write("clpc", "eco")
+        ControlBridge.write("cppc-mode", "auto")
+        ControlBridge.write("cppc-boost", "0")
+        ControlBridge.write("ecore", "2-eco")
+        ControlBridge.write("idle-cstate", "3")
+        ControlBridge.write("choose-cpu", "auto")
+        ControlBridge.write("gfxoff", "1")
+        ControlBridge.write("gpu-cap", "silent")
+        _ = setRefreshRate(targetHz: 60.0)
         scheduleQuickRefresh()
     }
 
