@@ -252,6 +252,8 @@ fileprivate var gaugeFrozenSince: TimeInterval = 0
 fileprivate var coulombMaxCapMah: Int = 0
 fileprivate var lastCoulombTs: TimeInterval = 0
 fileprivate var coulombEmaMa: Double = 0
+fileprivate var coulombUsedCache: Double = -1
+fileprivate var coulombLastPersistTs: TimeInterval = 0
 
 func readBattery(into t: inout Telemetry) {
     if let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
@@ -330,11 +332,19 @@ func readBattery(into t: inout Telemetry) {
         if lastCoulombTs > 0 {
             let dt = nowTs - lastCoulombTs
             if dt > 0, dt < 180 {
-                var used = UserDefaults.standard.double(forKey: "xingyaoCoulombUsedMah")
+                if coulombUsedCache < 0 {
+                    coulombUsedCache = UserDefaults.standard.double(forKey: "xingyaoCoulombUsedMah")
+                }
+                var used = coulombUsedCache
                 used += Double(-rawMa) * dt / 3600.0          // 放电(rawMa<0)=+消耗；充电=回充
                 if t.battExternal && !t.battCharging { used = 0 } // AC 已满/未充电 → 基线归零
                 used = min(max(used, 0), Double(coulombMaxCapMah))
-                UserDefaults.standard.set(used, forKey: "xingyaoCoulombUsedMah")
+                coulombUsedCache = used
+                // 节流持久化：每 60s 或变化 >15mAh 才写 UserDefaults（原每 3s 写一次会持续唤醒 cfprefsd/distnoted）
+                if nowTs - coulombLastPersistTs >= 60 || abs(used - UserDefaults.standard.double(forKey: "xingyaoCoulombUsedMah")) > 15 {
+                    UserDefaults.standard.set(used, forKey: "xingyaoCoulombUsedMah")
+                    coulombLastPersistTs = nowTs
+                }
                 t.battCoulombPct = 100.0 * (1.0 - used / Double(coulombMaxCapMah))
                 if t.battGaugeFrozen && !t.battExternal && coulombEmaMa > 80 {
                     t.battCoulombRemMin = Int((t.battCoulombPct / 100.0 * Double(coulombMaxCapMah)) / (coulombEmaMa / 1000.0) * 60.0)
