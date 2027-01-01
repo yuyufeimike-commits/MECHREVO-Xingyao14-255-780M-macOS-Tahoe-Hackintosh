@@ -1639,6 +1639,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var bgCage: BackgroundECoreCage!
 
     private var cppcItems: [String: NSMenuItem] = [:]
+    private var cppcHintItem: NSMenuItem!
     private var boostItem: NSMenuItem!
 
     private var gfxoffItem: NSMenuItem!
@@ -1785,15 +1786,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presetHeader.isEnabled = false
         menu.addItem(presetHeader)
 
-        presetEcoItem = NSMenuItem(title: "🍃 超级续航（省电EPP + 关睿频 + 800MHz + 60Hz）", action: #selector(applyPresetEco), keyEquivalent: "")
+        presetEcoItem = NSMenuItem(title: "🍃 超级续航（白苹果 eco + 关睿频 + 800MHz + 60Hz）", action: #selector(applyPresetEco), keyEquivalent: "")
         presetEcoItem.target = self
         menu.addItem(presetEcoItem)
 
-        presetBalItem = NSMenuItem(title: "⚖️ 智能均衡（自动EPP + 原厂核显 + GFXOFF + 120Hz）", action: #selector(applyPresetBalanced), keyEquivalent: "")
+        presetBalItem = NSMenuItem(title: "⚖️ 智能均衡（白苹果 auto + 睿频 + 原厂核显 + 120Hz）", action: #selector(applyPresetBalanced), keyEquivalent: "")
         presetBalItem.target = self
         menu.addItem(presetBalItem)
 
-        presetPerfItem = NSMenuItem(title: "🚀 满血性能（性能EPP 0 + 睿频 + 120Hz）", action: #selector(applyPresetPerf), keyEquivalent: "")
+        presetPerfItem = NSMenuItem(title: "🚀 满血性能（白苹果 sprint + 睿频 + 满频 + 120Hz）", action: #selector(applyPresetPerf), keyEquivalent: "")
         presetPerfItem.target = self
         menu.addItem(presetPerfItem)
 
@@ -1867,6 +1868,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 3. CPU CPPC Submenu
         let cpuSub = NSMenu()
+        cppcHintItem = NSMenuItem(title: "    检测中…", action: nil, keyEquivalent: "")
+        cppcHintItem.isEnabled = false
+        cpuSub.addItem(cppcHintItem)
+        cpuSub.addItem(.separator())
         let cpuModes: [(String, String)] = [
             ("auto", "自动切换（插电 128 / 电池 208）"),
             ("epp 0", "极致性能（EPP 0）"),
@@ -2169,8 +2174,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let curCppcMode = ControlBridge.read("cppc-mode") ?? "auto"
+        // CLPC 内核调度（auto/sprint/eco）接管 EPP 时，手动 cppc-mode 不生效：灰掉并提示，
+        // 避免“白苹果调度全勾 + 手动 EPP 也勾”的自相矛盾。
+        let clpcKernelOn = (curClpcMode == "auto" || curClpcMode == "sprint" || curClpcMode == "eco" || curClpcMode == "2" || curClpcMode == "balanced")
+        cppcHintItem.title = clpcKernelOn
+            ? "    ⚠ 当前由白苹果调度（\(curClpcMode)）接管 EPP；手动 EPP 需先在「白苹果内核调度」选「仅遥测」或「关闭」"
+            : "    ✅ 手动 EPP 生效中（白苹果调度未接管）"
         for (k, item) in cppcItems {
-            item.state = (k == curCppcMode) ? .on : .off
+            item.isEnabled = !clpcKernelOn
+            item.state = (!clpcKernelOn && k == curCppcMode) ? .on : .off
         }
         boostItem.state = (latest.cppcBoost == 1) ? .on : .off
         gfxoffItem.state = (latest.gfxoffEnabled == 1) ? .on : .off
@@ -2240,10 +2252,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.state = (latest.vcnUp == 1 && latest.vcnBundleInstalled && k == curVcnMode) ? .on : .off
         }
 
-        // Preset checkmarks
-        presetEcoItem.state = (curCppcMode == "epp 224" || curCppcMode == "epp 255") && latest.cppcBoost == 0 && curGpuCap == "silent" && hz > 0 && hz < 90 ? .on : .off
-        presetBalItem.state = (curCppcMode == "auto") && latest.cppcBoost == 1 && curGpuCap == "auto" && latest.gfxoffEnabled == 1 && hz >= 100 ? .on : .off
-        presetPerfItem.state = (curCppcMode == "epp 0") && latest.cppcBoost == 1 && curGpuCap == "max" && hz >= 100 ? .on : .off
+        // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
+        presetEcoItem.state = (curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
+        presetBalItem.state = (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && (curGpuCap == "auto" || curGpuCap == "race") ? .on : .off
+        presetPerfItem.state = (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
@@ -2267,8 +2279,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Actions
 
+    // 2027-01-01 交互修正：预设不再写 cppc-mode（CLPC 开着时它不生效、勾选还打架）。
+    // 三档预设 = 白苹果内核调度（CLPC）三档 profile，保证“预设 = 白苹果档位”同一套状态。
     @objc private func applyPresetEco() {
-        ControlBridge.write("cppc-mode", "epp 224")
+        ControlBridge.write("clpc", "eco")
+        ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "0")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "silent")
@@ -2277,8 +2292,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetBalanced() {
-        ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("clpc", "auto")
+        ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "auto")
@@ -2318,7 +2333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetPerf() {
-        ControlBridge.write("cppc-mode", "epp 0")
+        ControlBridge.write("clpc", "sprint")
+        ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
         ControlBridge.write("gfxoff", "1")
         ControlBridge.write("gpu-cap", "max")
