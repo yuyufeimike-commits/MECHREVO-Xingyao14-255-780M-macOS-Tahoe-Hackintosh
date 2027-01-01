@@ -863,17 +863,32 @@ while [ "$PHX_EXITING" -eq 0 ]; do
       rsmu_wake_defer=0
     elif [[ "$rsmu_wake_defer" -gt 0 ]]; then
       rsmu_wake_defer=$((rsmu_wake_defer - 1))
-    elif [[ "$rsmu_target" != "$last_rsmu" || "$rsmu_pending" -eq 1 ]]; then
+    else
+      # 2027-01-01: EC/ACPI THMM(1) can overwrite AC limits with Balance 15W/30W/25W after boot;
+      # re-assert the AC 54W profile every 30 ticks (~60s) while on AC.
+      if [[ "$rsmu_target" == "ac" || "$rsmu_target" == "auto:ac" ]] && [[ $((tick % 30)) -eq 0 ]]; then
+        rsmu_pending=1
+      fi
+    fi
+    if [[ "$rsmu_target" != "off" && "$rsmu_wake_defer" -eq 0 && ( "$rsmu_target" != "$last_rsmu" || "$rsmu_pending" -eq 1 ) ]]; then
       # Kernel PhxS0ix v21.5+ is a pure no-op (zero SMN/RSMU I/O) on auto:ac when dc_dirty==0,
       # while still restoring 54W AC if the machine booted on Battery (dc_dirty==1) and hot-plugged AC.
       case "$rsmu_target" in
-        ac) rsmu_arg="ac" ;;
+        ac|auto:ac) rsmu_arg="ac" ;;   # 2027-01-01: on AC always force 54W profile (auto:ac skipped restore after battery->AC hotplug, leaving CPU throttled at 1.3-2GHz)
         dc) rsmu_arg="dc" ;;
         *)  rsmu_arg="auto" ;;
       esac
       if sysctl -w "debug.phxs0ix_rsmu_send=${rsmu_arg}" >/dev/null 2>&1; then
         last_rsmu="$rsmu_target"
         rsmu_pending=0
+        # 2027-01-01 (Xingyao14): profile 的末尾 0x11 电源源通知会让 ALIB 重新套 EC ITS0 档
+        # (SPPT 35000)，把包功耗钳回 ~35W；GPU race 突发时 CPU 被挤到 1.4GHz。通知之后再
+        # 原样下发 54W STAPM/SlowPPT/FastPPT 覆盖。
+        if [[ "$rsmu_arg" == "ac" ]]; then
+          sysctl -w "debug.phxs0ix_rsmu_send=0x14 54000" >/dev/null 2>&1 || true
+          sysctl -w "debug.phxs0ix_rsmu_send=0x16 54000" >/dev/null 2>&1 || true
+          sysctl -w "debug.phxs0ix_rsmu_send=0x15 54000" >/dev/null 2>&1 || true
+        fi
       else
         rsmu_pending=1
       fi

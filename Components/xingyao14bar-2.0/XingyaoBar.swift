@@ -1790,7 +1790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presetEcoItem.target = self
         menu.addItem(presetEcoItem)
 
-        presetBalItem = NSMenuItem(title: "⚖️ 智能均衡（白苹果 auto + 睿频 + 原厂核显 + 120Hz）", action: #selector(applyPresetBalanced), keyEquivalent: "")
+        presetBalItem = NSMenuItem(title: "⚖️ 智能均衡（白苹果 auto + 睿频 + 核显 eco 1200MHz + 120Hz）", action: #selector(applyPresetBalanced), keyEquivalent: "")
         presetBalItem.target = self
         menu.addItem(presetBalItem)
 
@@ -2076,7 +2076,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateStatusBarTitle() {
         guard let btn = statusItem.button else { return }
         let apuW = Double(latest.apuMw > 0 ? latest.apuMw : latest.socketMw) / 1000.0
-        let liveW = (!latest.battExternal && abs(latest.battWatts) >= 0.5) ? abs(latest.battWatts) : apuW
+        // 统一用 SMU 整芯（PMFW 硬件真值）；EC InstantAmperage 刻度未验证，不再拿它算菜单栏瓦数
+        let liveW = apuW > 0 ? apuW : abs(latest.battWatts)
         let tempC = Int(round(latest.gfxTempC > 0 ? latest.gfxTempC : latest.socTempC))
         let chgTag = latest.battCharging ? "⚡" : ""
         let vcnBadge = (showVcnBadge && latest.vcnActive) ? " 🎬" : ""
@@ -2254,7 +2255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
         presetEcoItem.state = (curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent" ? .on : .off
-        presetBalItem.state = (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && (curGpuCap == "auto" || curGpuCap == "race") ? .on : .off
+        presetBalItem.state = (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
         presetPerfItem.state = (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
 
         for (st, item) in styleItems {
@@ -2296,7 +2297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
         ControlBridge.write("gfxoff", "1")
-        ControlBridge.write("gpu-cap", "auto")
+        ControlBridge.write("gpu-cap", "eco")
         _ = setRefreshRate(targetHz: 120.0)
         scheduleQuickRefresh()
     }
