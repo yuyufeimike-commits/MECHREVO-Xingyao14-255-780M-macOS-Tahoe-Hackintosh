@@ -968,29 +968,28 @@ while [ "$PHX_EXITING" -eq 0 ]; do
     fi
   fi
 
-  # ---- 12c. Fn+X / EC 改档检测（Xingyao14）----
-  # Fn+X -> EC _Q16 -> THMM(FTVL) 让 ALIB 经 RSMU mailbox 写回 EC 档限值（Balance 15W: 0x14/0x15/0x16 =
-  # 15000/30000/25000；Performance 28W: 28000/45000/35000）。检测到 live mailbox 出现非我们下发的
-  # 限值写入 -> 立刻重申我们的功耗墙（rsmu_pending=1）+ 记录 ctl/fnx-detected。
+  # ---- 12c. 功耗墙真实限值检测（Fn+X / EC / ALIB / 任何来源）----
+  # 直接读 SMU metrics 表的 StapmOpnLimit（真实生效的 STAPM 配置墙；PhxBringup E2A0650D 新增
+  # debug.phx_pm_stapm_opn_mw）。与期望值（tier 或 AC 54W / DC 28W profile）偏差 >2000mW ->
+  # 视为被改档（Fn+X/EC/ALIB）-> 立即重申我们的墙 + 记录 ctl/fnx-detected。
   if [[ "$has_rsmu" -eq 1 && "$gpu_bringup_active" -eq 0 && $((tick % 5)) -eq 0 ]]; then
-    _rs_live="$(sysctl -n debug.phxs0ix_rsmu_stat 2>/dev/null || true)"
-    if [[ "$_rs_live" =~ live:[[:space:]]msg=0x([0-9a-fA-F]+)[[:space:]]resp=0x[0-9a-fA-F]+[[:space:]]a0=0x([0-9a-fA-F]+) ]]; then
-      _lm="0x${BASH_REMATCH[1]}"
-      _la=$(( 16#${BASH_REMATCH[2]} ))
-      if [[ "$_lm" == "0x14" || "$_lm" == "0x15" || "$_lm" == "0x16" ]]; then
-        _tier_now=""
-        if [[ -r "${CTL}/power-tier" ]]; then read -r _tier_now < "${CTL}/power-tier" || true; fi
-        _expect=0
-        case "$_tier_now" in
-          15) case "$_la" in 15000|25000|30000) _expect=1 ;; esac ;;
-          28) case "$_la" in 28000|35000|45000) _expect=1 ;; esac ;;
-        esac
-        case "$_la" in 54000|28000) _expect=1 ;; esac
-        if [[ "$_expect" -eq 0 && "${_lm}:${_la}" != "$last_fnx_live" ]]; then
-          last_fnx_live="${_lm}:${_la}"
-          rsmu_pending=1
-          printf 'Fn+X/EC override %s: live %s=%dmW -> re-assert power wall\n' "$(date '+%H:%M:%S')" "$_lm" "$_la" > "${CTL}/fnx-detected" 2>/dev/null || true
-        fi
+    _opn="$(sysctl -n debug.phx_pm_stapm_opn_mw 2>/dev/null || echo 0)"
+    if [[ "$_opn" =~ ^[0-9]+$ && "$_opn" -gt 0 ]]; then
+      _tier_now=""
+      if [[ -r "${CTL}/power-tier" ]]; then read -r _tier_now < "${CTL}/power-tier" || true; fi
+      case "$_tier_now" in
+        6)  _exp=6000 ;;
+        8)  _exp=8000 ;;
+        10) _exp=10000 ;;
+        15) _exp=15000 ;;
+        28) _exp=28000 ;;
+        *)  _exp=54000 ;;
+      esac
+      _diff=$(( _opn > _exp ? _opn - _exp : _exp - _opn ))
+      if [[ "$_diff" -gt 2000 && "${_opn}:${_exp}" != "$last_fnx_live" ]]; then
+        last_fnx_live="${_opn}:${_exp}"
+        rsmu_pending=1
+        printf '%s STAPM wall drifted: opn=%dmW expected=%dmW (Fn+X/EC/ALIB) -> re-assert\n' "$(date '+%H:%M:%S')" "$_opn" "$_exp" > "${CTL}/fnx-detected" 2>/dev/null || true
       fi
     fi
   fi
