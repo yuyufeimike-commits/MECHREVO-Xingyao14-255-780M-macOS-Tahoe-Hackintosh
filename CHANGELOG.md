@@ -12,6 +12,13 @@
 - **关闭 S4 休眠**：`pmset -a hibernatemode 0 standby 0 autopoweroff 0`；EFI 停用 `SSDT-S3-FAKE.aml` 与 `PhxSleepPolicy.kext`，`HibernateMode=None`、`DiscardHibernateMap=False`；删除 `/var/vm/sleepimage`。
 - **功耗遥测与归因**：Bar 主瓦数用 SMU 整芯（PMFW 真值）；实测静置 8–9.9W 来自真实后台（Chrome/Electron/WindowServer），自家组件仅 daemon 2.2% + Bar <1% CPU。
 
+### 发布后修订（仍属 v1.5）
+
+- **Fn+X 功耗墙检测**（daemon §12c）：每 5 tick 读 `debug.phxs0ix_rsmu_stat` live mailbox；发现 EC/ALIB 写回非我们下发的限值（Balance 15W: 0x14/0x15/0x16=15000/30000/25000；Performance 28W: 28000/45000/35000）→ 立刻重申功耗墙并记录 `ctl/fnx-detected`。
+- **Bar 电量显示与系统菜单栏电池图标完全同源**（IOPS 系统百分比）；去掉 `≈库仑计`、`EC表` 标注、冻结徽标（EC 原始油量计为硬件真值、系统值为 Apple 平滑迟滞，两者会短暂不同）。
+- **功耗分项可加和**：`整芯(ApuPower) = 核(AverageCorePower) + SoC(VDDCR_SOC) + 其它(内存/IO/核显轨)`，修复 17.4+5.3≠30.3 的显示口径问题。
+- **Bar 全量遥测审计**：体检第 5 项接受 60Hz（修复用户选 60Hz 时 ⚠️ 常驻误报）；GFXOFF 标签按 PhxBringup 语义（0=关 / 1=可休眠 / 2=活动保持）。
+
 ### 上游参考
 
 - 调度/驱动基线仍为上游 [`lhdswl/mechrevo-wujie14-macos-tahoe`](https://github.com/lhdswl/mechrevo-wujie14-macos-tahoe) `main @ ecebbb5`（PhxBringup B85 / PhxS0ix v22.7 / NVMTL v79 / VCN 4.0.2 / phxcppcd / apps/WujieBar）；根上游 [luuumi-dev/nullarc](https://github.com/luuumi-dev/nullarc)、[nullmoth/nvidia-macos-driver](https://github.com/nullmoth/nvidia-macos-driver)（PolyForm NC）、[retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)。
