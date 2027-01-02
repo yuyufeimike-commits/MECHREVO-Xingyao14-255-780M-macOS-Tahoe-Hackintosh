@@ -148,8 +148,8 @@ struct Telemetry {
 
     // Battery (AppleSmartBattery raw hardware + IOPowerSources native)
     var battPresent: Bool = false
-    var battPct: Int = 0        // Real physical cell % (CurrentCapacity / MaxCapacity)
-    var battSysPct: Int = 0     // macOS smoothed % (IOPowerSources)
+    var battPct: Int = 0        // Real physical cell % (AppleSmartBattery CurrentCapacity / MaxCapacity, 与系统图标/StateOfCharge 同源)
+    var battSysPct: Int = 0     // IOPowerSources 百分比（本机拔电后可能冻结在旧百分点，仅作无 ASB 时的回退）
     var battExternal: Bool = false
     var battCharging: Bool = false
     var battWatts: Double = 0
@@ -294,12 +294,20 @@ func readBattery(into t: inout Telemetry) {
     }
 
     t.battPresent = (dict["BatteryInstalled"] as? Bool) ?? t.battPresent
-    if let cur = dict["CurrentCapacity"] as? Int, let maxC = dict["MaxCapacity"] as? Int, maxC > 0 {
-        t.battPct = min(100, max(0, Int(round(Double(cur) * 100.0 / Double(maxC)))))
-    } else if let cur = dict["AppleRawCurrentCapacity"] as? Int, let maxC = dict["AppleRawMaxCapacity"] as? Int, maxC > 0 {
-        t.battPct = min(100, max(0, Int(round(Double(cur) * 100.0 / Double(maxC)))))
-    } else {
-        t.battPct = t.battSysPct
+    do {
+        let cur = (dict["CurrentCapacity"] as? NSNumber)?.intValue
+        let maxC = (dict["MaxCapacity"] as? NSNumber)?.intValue
+        // 与系统图标取值一致：Apple 用整数除法（floor），实测 5983/6391=93.62 -> 93（=BatteryData.StateOfCharge 93），
+        // 而 round() 会得到 94 造成与系统图标差 1%。
+        if let cur = cur, let maxC = maxC, maxC > 0 {
+            t.battPct = min(100, max(0, (cur * 100) / maxC))
+        } else if let cur = (dict["AppleRawCurrentCapacity"] as? NSNumber)?.intValue,
+                  let maxC = (dict["AppleRawMaxCapacity"] as? NSNumber)?.intValue, maxC > 0 {
+            t.battPct = min(100, max(0, (cur * 100) / maxC))
+        }
+        // 2027-01-03: 实测拔电后 IOPS 百分比冻结在 99% 长达 12 分钟（ASB 已 94%，12min*1.56A≈312mAh≈5% 完全吻合），
+        // 而系统菜单栏电池图标走 AppleSmartBattery/SMC StateOfCharge。故显示百分比一律以 ASB 为准，IOPS 仅用于 time/状态。
+        if t.battPct > 0 { t.battSysPct = t.battPct }
     }
 
     let mv = (dict["Voltage"] as? NSNumber)?.int64Value ?? 0
@@ -1587,7 +1595,7 @@ final class TelemetryCardView: NSView {
                 let m = t.battTimeRemMin % 60
                 remStr = String(format: " (%d:%02d)", h, m)
             }
-            // 与系统菜单栏电池图标完全一致（IOPS 系统百分比），无则回退 EC 原始值
+            // 与系统菜单栏电池图标完全一致（AppleSmartBattery 百分比 = SMC 电量真值）；无 ASB 时才回退 IOPS
             let pctStr = "\((t.battSysPct > 0 ? t.battSysPct : t.battPct))%"
             battStr = "\(stateIcon) \(pctStr)\(wStr)\(aStr)\(remStr)"
         }
@@ -2163,7 +2171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch titleStyle {
         case .powerAndBattery:
             wantPos = .imageLeading
-            // 与系统菜单栏电池图标完全一致（IOPS 系统百分比）
+            // 与系统菜单栏电池图标完全一致（AppleSmartBattery 百分比；IOPS 在本机拔电后会冻结）
             let titlePct = String(format: "%d%%", latest.battSysPct > 0 ? latest.battSysPct : latest.battPct)
             wantTitle = String(format: " %.1fW %@%@%@%@", liveW, chgTag, titlePct, vcnBadge, warnBadge)
         case .powerAndVcn:
