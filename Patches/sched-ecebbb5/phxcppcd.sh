@@ -974,9 +974,9 @@ while [ "$PHX_EXITING" -eq 0 ]; do
   # 限值写入 -> 立刻重申我们的功耗墙（rsmu_pending=1）+ 记录 ctl/fnx-detected。
   if [[ "$has_rsmu" -eq 1 && "$gpu_bringup_active" -eq 0 && $((tick % 5)) -eq 0 ]]; then
     _rs_live="$(sysctl -n debug.phxs0ix_rsmu_stat 2>/dev/null || true)"
-    if [[ "$_rs_live" =~ live:\ msg=0x([0-9a-fA-F]+)\ resp=0x[0-9a-fA-F]+\ a0=0x([0-9a-fA-F]+) ]]; then
-      _lm="0x${match[1]}"
-      _la=$(( 16#${match[2]} ))
+    if [[ "$_rs_live" =~ live:[[:space:]]msg=0x([0-9a-fA-F]+)[[:space:]]resp=0x[0-9a-fA-F]+[[:space:]]a0=0x([0-9a-fA-F]+) ]]; then
+      _lm="0x${BASH_REMATCH[1]}"
+      _la=$(( 16#${BASH_REMATCH[2]} ))
       if [[ "$_lm" == "0x14" || "$_lm" == "0x15" || "$_lm" == "0x16" ]]; then
         _tier_now=""
         if [[ -r "${CTL}/power-tier" ]]; then read -r _tier_now < "${CTL}/power-tier" || true; fi
