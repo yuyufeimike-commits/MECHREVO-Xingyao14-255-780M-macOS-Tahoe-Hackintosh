@@ -1536,7 +1536,9 @@ final class TelemetryCardView: NSView {
                                            zcBadge,
                                            totalErrs)
 
-        gridLabels[0][1].stringValue = String(format: "%.1fW  (核 %.1fW · SoC %.1fW)", apuW, coreW, socW)
+        // 整芯(ApuPower) = 核(AverageCorePower) + SoC(VDDCR_SOC 轨) + 其它(内存/IO/核显等轨)，让分项可加和
+        let otherW = max(0.0, apuW - coreW - socW)
+        gridLabels[0][1].stringValue = String(format: "%.1fW  (核 %.1fW + SoC %.1fW + 其它 %.1fW)", apuW, coreW, socW, otherW)
         gridLabels[1][1].stringValue = String(format: "%d MHz · %.0f°C", t.gfxClk, tempC)
 
         // Row 2: Live VCN 4.0.2 Hardware Decode/Encode Monitor
