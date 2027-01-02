@@ -1696,9 +1696,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var presetEcoItem: NSMenuItem!
     private var presetBalItem: NSMenuItem!
     private var presetPerfItem: NSMenuItem!
-    private var superSaverItem: NSMenuItem!
-    private var superSaver8Item: NSMenuItem!
-    private var superSaver6Item: NSMenuItem!
+    private var wallSlider: NSSlider!
+    private var wallValueLabel: NSTextField!
+    private var wallOffItem: NSMenuItem!
 
     private var clpcStatusItem: NSMenuItem!
     private var clpcItems: [String: NSMenuItem] = [:]
@@ -1868,17 +1868,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         presetPerfItem.target = self
         menu.addItem(presetPerfItem)
 
-        superSaverItem = NSMenuItem(title: "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver), keyEquivalent: "")
-        superSaverItem.target = self
-        menu.addItem(superSaverItem)
+        // ⚡ 功耗墙自由滑块（6–15W）：独立维度，只改 RSMU 软件功耗墙，不动 CLPC/睿频/E核/GPU/刷新率，
+        // 因此与上方预设、白苹果调度、超省电互不冲突；任何场景都可叠加。
+        let wallView = NSView(frame: NSRect(x: 0, y: 0, width: 340, height: 62))
+        let wallTitle = NSTextField(labelWithString: "⚡ 功耗墙上限（6–15W 自由调，拖动即时生效，不改其它调度）")
+        wallTitle.font = NSFont.menuFont(ofSize: 0)
+        wallTitle.frame = NSRect(x: 14, y: 37, width: 314, height: 18)
+        wallView.addSubview(wallTitle)
+        wallSlider = NSSlider(value: 10, minValue: 6, maxValue: 15, target: self, action: #selector(wallSliderChanged(_:)))
+        wallSlider.frame = NSRect(x: 14, y: 10, width: 246, height: 24)
+        wallSlider.numberOfTickMarks = 10
+        wallSlider.allowsTickMarkValuesOnly = true
+        wallSlider.isContinuous = true
+        wallView.addSubview(wallSlider)
+        wallValueLabel = NSTextField(labelWithString: "不限")
+        wallValueLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        wallValueLabel.alignment = .right
+        wallValueLabel.frame = NSRect(x: 262, y: 12, width: 64, height: 18)
+        wallView.addSubview(wallValueLabel)
+        let wallSliderItem = NSMenuItem()
+        wallSliderItem.view = wallView
+        menu.addItem(wallSliderItem)
 
-        superSaver8Item = NSMenuItem(title: "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver8), keyEquivalent: "")
-        superSaver8Item.target = self
-        menu.addItem(superSaver8Item)
-
-        superSaver6Item = NSMenuItem(title: "🌙❄️❄️ 极寒续航（6W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）", action: #selector(applySuperSaver6), keyEquivalent: "")
-        superSaver6Item.target = self
-        menu.addItem(superSaver6Item)
+        wallOffItem = NSMenuItem(title: "⛔ 取消功耗墙（恢复默认 AC 54W / 电池 profile）", action: #selector(clearPowerWall), keyEquivalent: "")
+        wallOffItem.target = self
+        menu.addItem(wallOffItem)
 
         menu.addItem(.separator())
 
@@ -2338,26 +2352,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // Preset checkmarks（与白苹果调度档位同一套状态，互斥）
-        let curTier = ControlBridge.read("power-tier") ?? "off"
-        let superSaver10On = (curTier == "10")
-        let superSaver8On = (curTier == "8")
-        let superSaver6On = (curTier == "6")
-        let superSaverOn = superSaver10On || superSaver8On || superSaver6On
-        presetEcoItem.state = (superSaverOn || ((curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent")) ? .on : .off
-        presetBalItem.state = !superSaverOn && (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
-        presetPerfItem.state = !superSaverOn && (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
-        superSaverItem.state = superSaver10On ? .on : .off
-        superSaverItem.title = superSaver10On
-            ? "🌙 超级省电续航已开启（点按恢复智能均衡）"
-            : "🌙 超级省电续航（10W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
-        superSaver8Item.state = superSaver8On ? .on : .off
-        superSaver8Item.title = superSaver8On
-            ? "🌙❄️ 极限续航已开启（点按恢复智能均衡）"
-            : "🌙❄️ 极限续航（8W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
-        superSaver6Item.state = superSaver6On ? .on : .off
-        superSaver6Item.title = superSaver6On
-            ? "🌙❄️❄️ 极寒续航已开启（点按恢复智能均衡）"
-            : "🌙❄️❄️ 极寒续航（6W墙 · 6全速核+2深闲E核 · 白苹果eco · 800MHz · 60Hz）"
+        let curTier = (ControlBridge.read("power-tier") ?? "off").trimmingCharacters(in: .whitespacesAndNewlines)
+        updateWallUI(curTier: curTier)
+        // 三预设只看白苹果内核调度/睿频/GPU 档，不再受功耗墙影响（滑块是独立维度）
+        presetEcoItem.state = ((curClpcMode == "eco") && latest.cppcBoost == 0 && curGpuCap == "silent") ? .on : .off
+        presetBalItem.state = (curClpcMode == "auto") && latest.cppcBoost == 1 && latest.gfxoffEnabled == 1 && curGpuCap == "eco" ? .on : .off
+        presetPerfItem.state = (curClpcMode == "sprint") && latest.cppcBoost == 1 && curGpuCap == "max" ? .on : .off
 
         for (st, item) in styleItems {
             item.state = (st == titleStyle) ? .on : .off
@@ -2384,7 +2384,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // 2027-01-01 交互修正：预设不再写 cppc-mode（CLPC 开着时它不生效、勾选还打架）。
     // 三档预设 = 白苹果内核调度（CLPC）三档 profile，保证“预设 = 白苹果档位”同一套状态。
     @objc private func applyPresetEco() {
-        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "eco")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "0")
@@ -2397,7 +2396,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetBalanced() {
-        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "auto")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
@@ -2441,7 +2439,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func applyPresetPerf() {
-        ControlBridge.write("power-tier", "off")
         ControlBridge.write("clpc", "sprint")
         ControlBridge.write("cppc-mode", "auto")
         ControlBridge.write("cppc-boost", "1")
@@ -2453,38 +2450,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         scheduleQuickRefresh()
     }
 
-    /// 🌙 超级省电续航：10W RSMU 硬墙 + 白苹果内核 eco 调度 + 6 全速核 + 2 深闲 E 核(cap84) +
-    /// 关睿频 + GPU 800MHz + 深度 C2/CC6 空闲。CLPC per-thread QoS/优选核/空闲零WRMSR 全保留。
-    /// 恢复：点 ⚖️ 智能均衡（清 tier + ecore/idle-cstate 回 auto）。
-    @objc private func applySuperSaver() {
-        applySuperSaverTier("10")
-    }
-
-    @objc private func applySuperSaver8() {
-        applySuperSaverTier("8")
-    }
-
-    @objc private func applySuperSaver6() {
-        applySuperSaverTier("6")
-    }
-
-    private func applySuperSaverTier(_ tier: String) {
-        if (ControlBridge.read("power-tier") ?? "off") == tier {
-            // 已在该档 → 再点 = 恢复默认均衡
-            applyPresetBalanced()
-            return
-        }
-        ControlBridge.write("power-tier", tier)
-        ControlBridge.write("clpc", "eco")
-        ControlBridge.write("cppc-mode", "auto")
-        ControlBridge.write("cppc-boost", "0")
-        ControlBridge.write("ecore", "2-eco")
-        ControlBridge.write("idle-cstate", "3")
-        ControlBridge.write("choose-cpu", "auto")
-        ControlBridge.write("gfxoff", "1")
-        ControlBridge.write("gpu-cap", "silent")
-        _ = setRefreshRate(targetHz: 60.0)
+    /// ⚡ 功耗墙自由滑块（6–15W）：只写 ctl/power-tier，daemon 连续推导 STAPM/SlowPPT/FastPPT/tau/P3T。
+    /// 不改 CLPC/睿频/E核/GPU/刷新率，与三个预设和其他开关完全正交。
+    @objc private func wallSliderChanged(_ sender: NSSlider) {
+        let w = min(15, max(6, Int(round(sender.doubleValue))))
+        if Int(round(sender.doubleValue)) != w { sender.doubleValue = Double(w) }
+        ControlBridge.write("power-tier", String(w))
+        wallValueLabel.stringValue = "\(w)W"
+        wallOffItem.state = .off
         scheduleQuickRefresh()
+    }
+
+    @objc private func clearPowerWall() {
+        ControlBridge.write("power-tier", "off")
+        wallValueLabel.stringValue = "不限"
+        wallOffItem.state = .on
+        scheduleQuickRefresh()
+    }
+
+    private func updateWallUI(curTier: String) {
+        if let w = Int(curTier), w >= 6, w <= 15 {
+            wallSlider.doubleValue = Double(w)
+            wallValueLabel.stringValue = "\(w)W"
+            wallOffItem.state = .off
+        } else {
+            wallValueLabel.stringValue = "不限"
+            wallOffItem.state = .on
+        }
     }
 
     @objc private func selectCppcMode(_ sender: NSMenuItem) {

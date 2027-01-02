@@ -14,6 +14,7 @@
 #   ctl/surf-sync  : "1" (default: debug.nvaccel_surface_gpu_on=0, prevents scroll/hover ghosting) | "0" (upstream async=1)
 #   ctl/vcn        : "full" (HW decode+encode) | "decode" (HW decode only, phxva-no-enc) | "off" (disable PhxVADriver, phxva-off)
 #   ctl/rsmu-auto  : "1"/"auto" (default: sync AC 54W/0x11 <-> Battery 28W/0x12 on hotplug/wake) | "ac" | "dc" | "0" (off)
+#   ctl/power-tier : "off" (default) | integer 6..15 (W) — free-form software power wall (STAPM/SlowPPT/FastPPT derived continuously, applied last after profile/0x11)
 # Backwards compatible with /Users/Shared/gpu/cppc-mode, cppc-off, zerocopy-off, and surf-async-on.
 set -u
 
@@ -913,15 +914,20 @@ while [ "$PHX_EXITING" -eq 0 ]; do
         rsmu_pending=0
       fi
     fi
-    # ---- 12b. Software Power Tier 10/15/28W (ctl/power-tier; Xingyao14) ----
+    # ---- 12b. Software Power Wall 6-15W free slider (ctl/power-tier; Xingyao14) ----
+    # ctl/power-tier = "off" (default) or an integer 6..15 (watts). Independent dimension: it only
+    # programs the RSMU wall (STAPM/SlowPPT/FastPPT/tau/P3T derived continuously from W), never
+    # touches CLPC/boost/e-core/GPU/refresh, so it can be layered over any preset without conflict.
     tier_req=""
     if [[ -r "${CTL}/power-tier" ]]; then
       read -r tier_req < "${CTL}/power-tier" || true
     fi
-    case "$tier_req" in
-      6|8|10|15|28) ;;
-      *) tier_req="" ;;
-    esac
+    tier_req="${tier_req//[[:space:]]/}"
+    if [[ "$tier_req" =~ ^[0-9]+$ ]] && (( tier_req >= 6 && tier_req <= 15 )); then
+      :
+    else
+      tier_req=""
+    fi
     if [[ "$tier_req" != "$last_tier" ]]; then
       rsmu_pending=1
     fi
@@ -930,7 +936,7 @@ while [ "$PHX_EXITING" -eq 0 ]; do
       # while still restoring 54W AC if the machine booted on Battery (dc_dirty==1) and hot-plugged AC.
       case "$rsmu_target" in
         ac|auto:ac) rsmu_arg="ac" ;;   # 2027-01-01: on AC always force 54W profile (auto:ac skipped restore after battery->AC hotplug, leaving CPU throttled at 1.3-2GHz)
-        dc) rsmu_arg="dc" ;;
+        dc|auto:dc|auto:batt) rsmu_arg="dc" ;;   # 2027-01-03: src is "batt" (not dc) so auto:batt fell to "auto"; EC ERAX mmap unavailable on Xingyao14 -> mode 0 no-op (returns -10, sysctl still rc=0!) so DC profile never re-applied after a tier wall. Explicit "dc" uses kernel mode 2 without EC read.
         *)  rsmu_arg="auto" ;;
       esac
       if sysctl -w "debug.phxs0ix_rsmu_send=${rsmu_arg}" >/dev/null 2>&1; then
@@ -940,19 +946,30 @@ while [ "$PHX_EXITING" -eq 0 ]; do
         # (SPPT 35000)，把包功耗钳回 ~35W；GPU race 突发时 CPU 被挤到 1.4GHz。通知之后再
         # 原样下发 54W STAPM/SlowPPT/FastPPT 覆盖。
         if [[ "$rsmu_arg" == "ac" ]]; then
-          sysctl -w "debug.phxs0ix_rsmu_send=0x14 54000" >/dev/null 2>&1 || true
-          sysctl -w "debug.phxs0ix_rsmu_send=0x16 54000" >/dev/null 2>&1 || true
-          sysctl -w "debug.phxs0ix_rsmu_send=0x15 54000" >/dev/null 2>&1 || true
+          # 完整恢复 AC 54W 默认墙 + tau/P3T（滑块墙改过 0x18/0x20，关闭滑块时必须回到内核 profile 默认值）
+          for _tp in "0x14 54000" "0x16 54000" "0x15 54000" "0x18 50" "0x17 5" "0x20 150000"; do
+            sysctl -w "debug.phxs0ix_rsmu_send=$_tp" >/dev/null 2>&1 || true
+          done
         fi
-        # tier 最后下发：10W 超省 / 15W 平衡 / 28W 性能（STAPM/SlowPPT/FastPPT/tau/P3T）
+        # 功耗墙最后下发：自由滑块 6..15W，W 连续推导 STAPM/SlowPPT/FastPPT/tau/P3T。
+        # 锚点沿用原实测档位（6/8/10/15 与旧五档数值一致，中间整数线性插值）：
+        #   W<=10: STAPM=SlowPPT=W, FastPPT=8000+(W-6)*1000, tau=40, P3T=W*4000
+        #   W>10 : STAPM=W, SlowPPT=10000+(W-10)*3000, FastPPT=12000+(W-10)*3600, tau=28, P3T=10000+(W-10)*22000
         if [[ -n "$tier_req" ]]; then
-          case "$tier_req" in
-            6)  t14=6000;  t16=6000;  t15=8000;  t18=40; t17=5; t20=24000 ;;
-            8)  t14=8000;  t16=8000;  t15=10000; t18=40; t17=5; t20=32000 ;;
-            10) t14=10000; t16=10000; t15=12000; t18=40; t17=5; t20=40000 ;;
-            15) t14=15000; t16=25000; t15=30000; t18=28; t17=5; t20=120000 ;;
-            28) t14=28000; t16=35000; t15=45000; t18=50; t17=5; t20=150000 ;;
-          esac
+          _tw="$tier_req"
+          t14=$(( _tw * 1000 ))
+          t17=5
+          if (( _tw <= 10 )); then
+            t16=$(( _tw * 1000 ))
+            t15=$(( 8000 + (_tw - 6) * 1000 ))
+            t18=40
+            t20=$(( _tw * 4000 ))
+          else
+            t16=$(( 10000 + (_tw - 10) * 3000 ))
+            t15=$(( 12000 + (_tw - 10) * 3600 ))
+            t18=28
+            t20=$(( 10000 + (_tw - 10) * 22000 ))
+          fi
           for _tp in "0x14 $t14" "0x16 $t16" "0x15 $t15" "0x18 $t18" "0x17 $t17" "0x20 $t20"; do
             sysctl -w "debug.phxs0ix_rsmu_send=$_tp" >/dev/null 2>&1 || true
           done
@@ -977,19 +994,24 @@ while [ "$PHX_EXITING" -eq 0 ]; do
     if [[ "$_opn" =~ ^[0-9]+$ && "$_opn" -gt 0 ]]; then
       _tier_now=""
       if [[ -r "${CTL}/power-tier" ]]; then read -r _tier_now < "${CTL}/power-tier" || true; fi
-      case "$_tier_now" in
-        6)  _exp=6000 ;;
-        8)  _exp=8000 ;;
-        10) _exp=10000 ;;
-        15) _exp=15000 ;;
-        28) _exp=28000 ;;
-        *)  _exp=54000 ;;
-      esac
+      _tier_now="${_tier_now//[[:space:]]/}"
+      if [[ "$_tier_now" =~ ^[0-9]+$ ]] && (( _tier_now >= 6 && _tier_now <= 15 )); then
+        _exp=$(( _tier_now * 1000 ))
+      else
+        # 无滑块墙：期望值跟随当前 RSMU 档（AC 54W / 电池 profile 28W）；rsmu-target=off 时 daemon 不碰 RSMU，不检测
+        case "$rsmu_target" in
+          off) _exp=0 ;;
+          dc|auto:dc|auto:batt) _exp=28000 ;;
+          *) _exp=54000 ;;
+        esac
+      fi
+      if [[ "$_exp" -gt 0 ]]; then
       _diff=$(( _opn > _exp ? _opn - _exp : _exp - _opn ))
       if [[ "$_diff" -gt 2000 && "${_opn}:${_exp}" != "$last_fnx_live" ]]; then
         last_fnx_live="${_opn}:${_exp}"
         rsmu_pending=1
         printf '%s STAPM wall drifted: opn=%dmW expected=%dmW (Fn+X/EC/ALIB) -> re-assert\n' "$(date '+%H:%M:%S')" "$_opn" "$_exp" > "${CTL}/fnx-detected" 2>/dev/null || true
+      fi
       fi
     fi
   fi
