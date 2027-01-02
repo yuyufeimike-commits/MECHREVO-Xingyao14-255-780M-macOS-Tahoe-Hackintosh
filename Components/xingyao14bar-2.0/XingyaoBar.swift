@@ -297,13 +297,13 @@ func readBattery(into t: inout Telemetry) {
     do {
         let cur = (dict["CurrentCapacity"] as? NSNumber)?.intValue
         let maxC = (dict["MaxCapacity"] as? NSNumber)?.intValue
-        // 与系统图标取值一致：Apple 用整数除法（floor），实测 5983/6391=93.62 -> 93（=BatteryData.StateOfCharge 93），
-        // 而 round() 会得到 94 造成与系统图标差 1%。
+        // 与系统图标取值一致：实测控制中心/菜单栏图标用 round（5813/6391=90.95 -> 91，floor 90 与系统差 1%），
+        // round 也最接近真实物理容量百分比。用 half-up 整数算法避免浮点误差。
         if let cur = cur, let maxC = maxC, maxC > 0 {
-            t.battPct = min(100, max(0, (cur * 100) / maxC))
+            t.battPct = min(100, max(0, (cur * 100 + maxC / 2) / maxC))
         } else if let cur = (dict["AppleRawCurrentCapacity"] as? NSNumber)?.intValue,
                   let maxC = (dict["AppleRawMaxCapacity"] as? NSNumber)?.intValue, maxC > 0 {
-            t.battPct = min(100, max(0, (cur * 100) / maxC))
+            t.battPct = min(100, max(0, (cur * 100 + maxC / 2) / maxC))
         }
         // 2027-01-03: 实测拔电后 IOPS 百分比冻结在 99% 长达 12 分钟（ASB 已 94%，12min*1.56A≈312mAh≈5% 完全吻合），
         // 而系统菜单栏电池图标走 AppleSmartBattery/SMC StateOfCharge。故显示百分比一律以 ASB 为准，IOPS 仅用于 time/状态。
