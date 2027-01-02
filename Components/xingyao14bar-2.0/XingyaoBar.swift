@@ -903,12 +903,12 @@ func evaluateHealth(_ t: Telemetry) -> HealthReport {
         items.append(HealthCheckItem(level: .ok, text: "🟢 GPU 内核稳定：0 卡死 · 0 VM Fault · 显存页表健康"))
     }
 
-    // 5. Built-in Display (2880x1800 HiDPI @ 120Hz)
+    // 5. Built-in Display (2880x1800 HiDPI, 60Hz/120Hz 均为用户可选正常态)
     let dispHz = Int(round(t.displayHz))
-    if t.displayPixelW == 2880 && t.displayPixelH == 1800 && t.displayWidth == 1440 && t.displayHeight == 900 && dispHz >= 100 {
+    if t.displayPixelW == 2880 && t.displayPixelH == 1800 && t.displayWidth == 1440 && t.displayHeight == 900 && dispHz >= 55 {
         items.append(HealthCheckItem(level: .ok, text: "🟢 内屏显示：2880×1800 HiDPI（1440×900 UI）@ \(dispHz) Hz"))
     } else {
-        items.append(HealthCheckItem(level: .warn, text: "🟡 内屏显示：\(t.displayWidth)×\(t.displayHeight) @ \(dispHz)Hz（应为 1440×900 HiDPI @ 120Hz，可在下方切回）"))
+        items.append(HealthCheckItem(level: .warn, text: "🟡 内屏显示：\(t.displayWidth)×\(t.displayHeight) @ \(dispHz)Hz（应为 1440×900 HiDPI @ 60/120Hz，可在下方切换）"))
     }
 
     // 6. Wi-Fi & AirDrop
@@ -1530,9 +1530,20 @@ final class TelemetryCardView: NSView {
         }
         let totalErrs = t.pmErrors + t.hangKills + t.zcFaults + t.vcnStuck + t.vcnLostFences + (t.gcHasFault ? 1 : 0) + (t.mmvmHasFault ? 1 : 0)
         let mtlTag = t.metalIsNative ? "原生 Metal 3" : "RADV Metal"
+        // PhxBringup gfxoffState 语义：0=off, 1=允许 GFXOFF（可下电）, 2=被寄存器访问拉住保持供电
+        let gfxoffStr: String
+        if t.gfxoffEnabled != 1 {
+            gfxoffStr = "关"
+        } else {
+            switch t.gfxoffState {
+            case 1: gfxoffStr = "可休眠"
+            case 2: gfxoffStr = "活动保持"
+            default: gfxoffStr = "启"
+            }
+        }
         subtitleLabel.stringValue = String(format: "%@ · GFXOFF=%@ · %@ · 错 %d",
                                            mtlTag,
-                                           t.gfxoffEnabled == 1 ? (t.gfxoffState == 1 ? "休眠" : "启") : "关",
+                                           gfxoffStr,
                                            zcBadge,
                                            totalErrs)
 
