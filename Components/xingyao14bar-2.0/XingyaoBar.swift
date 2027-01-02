@@ -1568,23 +1568,15 @@ final class TelemetryCardView: NSView {
             // 功耗主读数用 SMU 整芯（PMFW 硬件真值）；EC InstantAmperage 电表刻度未验证，只显示电流
             let wStr = String(format: " · 整芯 %.1fW", apuW)
             let aStr = (!t.battExternal && t.battMa != 0) ? String(format: " (%+.2fA)", Double(t.battMa) / 1000.0) : ""
-            let frozenStr = t.battGaugeFrozen ? " ⚠️电量计冻结" : ""
             var remStr = ""
             if t.battTimeRemMin > 0 {
                 let h = t.battTimeRemMin / 60
                 let m = t.battTimeRemMin % 60
                 remStr = String(format: " (%d:%02d)", h, m)
             }
-            let sysDiff = (t.battSysPct > 0 && t.battSysPct != t.battPct) ? " (系\(t.battSysPct)%)" : ""
-            let pctStr: String
-            // EC 表冻结 或 与库仑计积分偏差 ≥4% 时，以库仑计为准（标注 EC 表原值）
-            let pctDiverge = t.battCoulombPct >= 0 && abs(t.battCoulombPct - Double(t.battPct)) >= 4.0
-            if (t.battGaugeFrozen || pctDiverge) && t.battCoulombPct >= 0 {
-                pctStr = "≈\(Int(t.battCoulombPct.rounded()))%(EC表\(t.battPct)%)"
-            } else {
-                pctStr = "\(t.battPct)%"
-            }
-            battStr = "\(stateIcon) \(pctStr)\(sysDiff)\(frozenStr)\(wStr)\(aStr)\(remStr)"
+            // 与系统菜单栏完全同源：IOPS 系统百分比（battSysPct），无则回退 EC 原始值
+            let pctStr = "\((t.battSysPct > 0 ? t.battSysPct : t.battPct))%"
+            battStr = "\(stateIcon) \(pctStr)\(wStr)\(aStr)\(remStr)"
         }
         gridLabels[3][1].stringValue = battStr
 
@@ -2158,13 +2150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch titleStyle {
         case .powerAndBattery:
             wantPos = .imageLeading
-            let titlePct: String
-            let titleDiverge = latest.battCoulombPct >= 0 && abs(latest.battCoulombPct - Double(latest.battPct)) >= 4.0
-            if (latest.battGaugeFrozen || titleDiverge) && latest.battCoulombPct >= 0 {
-                titlePct = String(format: "≈%d%%", Int(latest.battCoulombPct.rounded()))
-            } else {
-                titlePct = String(format: "%d%%", latest.battPct)
-            }
+            // 与系统菜单栏电池百分比同源（IOPS 系统百分比），避免两处数字不一致
+            let titlePct = String(format: "%d%%", latest.battSysPct > 0 ? latest.battSysPct : latest.battPct)
             wantTitle = String(format: " %.1fW %@%@%@%@", liveW, chgTag, titlePct, vcnBadge, warnBadge)
         case .powerAndVcn:
             wantPos = .imageLeading
