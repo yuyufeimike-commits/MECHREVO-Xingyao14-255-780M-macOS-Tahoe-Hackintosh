@@ -1574,9 +1574,8 @@ final class TelemetryCardView: NSView {
                 let m = t.battTimeRemMin % 60
                 remStr = String(format: " (%d:%02d)", h, m)
             }
-            // 显示电池硬件油量计真值（EC RSOC：CurrentCapacity/MaxCapacity），
-            // 系统菜单栏百分比是 Apple 带迟滞的平滑值，会滞后于真实值
-            let pctStr = "\(t.battPct)%"
+            // 与系统菜单栏电池图标完全一致（IOPS 系统百分比），无则回退 EC 原始值
+            let pctStr = "\((t.battSysPct > 0 ? t.battSysPct : t.battPct))%"
             battStr = "\(stateIcon) \(pctStr)\(wStr)\(aStr)\(remStr)"
         }
         gridLabels[3][1].stringValue = battStr
@@ -2151,8 +2150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch titleStyle {
         case .powerAndBattery:
             wantPos = .imageLeading
-            // 电池硬件油量计真值（EC RSOC），系统菜单栏是 Apple 平滑滞后值
-            let titlePct = String(format: "%d%%", latest.battPct)
+            // 与系统菜单栏电池图标完全一致（IOPS 系统百分比）
+            let titlePct = String(format: "%d%%", latest.battSysPct > 0 ? latest.battSysPct : latest.battPct)
             wantTitle = String(format: " %.1fW %@%@%@%@", liveW, chgTag, titlePct, vcnBadge, warnBadge)
         case .powerAndVcn:
             wantPos = .imageLeading
